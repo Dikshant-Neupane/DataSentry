@@ -1,0 +1,134 @@
+name: "SWOC Auto Assign Issues"
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  auto-assign:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Handle issue assignment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+
+            if (!issue || issue.pull_request) {
+              return;
+            }
+
+            if (context.payload.sender && context.payload.sender.type === 'Bot') {
+              return;
+            }
+
+            const issueNumber = issue.number;
+            const currentAssignees = (issue.assignees || []).map((a) => a.login);
+
+            async function tryAssign(username) {
+              try {
+                await github.rest.issues.addAssignees({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                  assignees: [username],
+                });
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, status: err.status, message: err.message };
+              }
+            }
+
+            async function comment(body) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issueNumber,
+                body,
+              });
+            }
+
+            if (context.eventName === 'issues') {
+              if (currentAssignees.length > 0) {
+                return;
+              }
+
+              const author = issue.user.login;
+              const result = await tryAssign(author);
+
+              if (result.ok) {
+                await comment(
+                  `👋 Thanks for opening this issue, @${author}! You have been **automatically assigned** to it.\n\n` +
+                  `> Need to step away? Comment \`/unassign\` anytime to release this issue for another SWOC contributor.`
+                );
+              } else {
+                core.info(`Could not directly assign @${author} on issue open (status ${result.status}): ${result.message}`);
+                await comment(
+                  `👋 Thanks for opening this issue, @${author}!\n\n` +
+                  `GitHub does not allow assigning a contributor until they have left at least one comment on the issue. ` +
+                  `**Reply with \`/assign\` (or any comment)** below and I will automatically assign this issue to you!`
+                );
+              }
+              return;
+            }
+
+            if (context.eventName === 'issue_comment') {
+              if (issue.state !== 'open') {
+                return;
+              }
+
+              const body = (context.payload.comment.body || '').trim();
+              const commenter = context.payload.comment.user.login;
+              const wantsAssign = /^\s*(\/assign|!assign|assign\s+me)\b/i.test(body);
+              const wantsUnassign = /^\s*(\/unassign|!unassign|unassign\s+me)\b/i.test(body);
+              const authorFollowingUp =
+                currentAssignees.length === 0 && commenter === issue.user.login && !wantsUnassign;
+
+              if (wantsUnassign) {
+                if (currentAssignees.includes(commenter)) {
+                  await github.rest.issues.removeAssignees({
+                    owner,
+                    repo,
+                    issue_number: issueNumber,
+                    assignees: [commenter],
+                  });
+                  await comment(`🔓 @${commenter} has been unassigned. This issue is now open for another contributor to claim with \`/assign\`.`);
+                }
+                return;
+              }
+
+              if (!wantsAssign && !authorFollowingUp) {
+                return;
+              }
+
+              if (currentAssignees.includes(commenter)) {
+                if (wantsAssign) {
+                  await comment(`ℹ️ @${commenter}, you are already assigned to this issue.`);
+                }
+                return;
+              }
+
+              if (currentAssignees.length > 0) {
+                const list = currentAssignees.map((u) => `@${u}`).join(', ');
+                await comment(`⏳ Sorry @${commenter}, this issue is already assigned to ${list}.`);
+                return;
+              }
+
+              const result = await tryAssign(commenter);
+              if (result.ok) {
+                await comment(
+                  `✅ Assigned this issue to @${commenter}! Happy hacking for **SWOC** 🚀\n\n` +
+                  `> If you decide not to work on it, please comment \`/unassign\` so others can pick it up.`
+                );
+              } else {
+                await comment(
+                  `⚠️ I couldn't assign @${commenter} automatically (GitHub API status \`${result.status}\`). A maintainer can assign you manually.`
+                );
+              }
+            }
