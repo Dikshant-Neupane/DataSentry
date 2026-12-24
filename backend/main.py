@@ -93,13 +93,15 @@ async def detect_anomalies(
     content = await file.read()
     df = parse_csv_upload(content)
 
-    detector = MLAnomalyDetector(
-        df,
-        contamination=contamination,
-        algorithm=algorithm,
-    )
-
-    result = detector.detect_anomalies()
+    try:
+        detector = MLAnomalyDetector(
+            df,
+            contamination=contamination,
+            algorithm=algorithm,
+        )
+        result = detector.detect_anomalies()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     return result
 
 

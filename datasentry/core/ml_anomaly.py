@@ -165,7 +165,14 @@ class MLAnomalyDetector:
         anomalies_list = []
 
         for idx in anomaly_indices:
-            row_data = self.df.iloc[idx].fillna("").to_dict()
+            row_data = {}
+            for column, value in self.df.iloc[idx].items():
+                if pd.isna(value):
+                    row_data[column] = None
+                elif hasattr(value, "item"):
+                    row_data[column] = value.item()
+                else:
+                    row_data[column] = value
             score = round(float(anomaly_scores[idx]), 3)
 
             # Explainability: identify the feature with the largest
