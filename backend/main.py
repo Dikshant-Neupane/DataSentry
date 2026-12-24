@@ -84,14 +84,24 @@ async def validate_dataset(
 async def detect_anomalies(
     file: UploadFile = File(...),
     contamination: float = Form(0.05),
+    algorithm: str = Form("isolation_forest"),
 ):
     """
-    Upload a CSV file and detect multivariate tabular anomalies via Scikit-Learn Isolation Forest.
+    Upload a CSV file and detect multivariate tabular anomalies
+    using Isolation Forest or Local Outlier Factor (LOF).
     """
     content = await file.read()
     df = parse_csv_upload(content)
-    detector = MLAnomalyDetector(df, contamination=contamination)
-    result = detector.detect_anomalies()
+
+    try:
+        detector = MLAnomalyDetector(
+            df,
+            contamination=contamination,
+            algorithm=algorithm,
+        )
+        result = detector.detect_anomalies()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     return result
 
 

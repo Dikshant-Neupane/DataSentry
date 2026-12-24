@@ -1,0 +1,223 @@
+name: "SWOC Issue Difficulty & Track Bot"
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+jobs:
+  triage-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Classify difficulty and SWOC track
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+
+            if (!issue || issue.pull_request) {
+              return;
+            }
+
+            const existingLabels = new Set((issue.labels || []).map((l) => l.name));
+            const title = issue.title || '';
+            const body = issue.body || '';
+            const text = `${title}\n${body}`.toLowerCase();
+
+            // Helper to extract dropdown values from GitHub Issue Forms markdown
+            function extractFormField(heading) {
+              const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const regex = new RegExp(`###\\s+${escaped}\\s*\\r?\\n+([^\\r\\n#]+)`, 'i');
+              const match = body.match(regex);
+              return match ? match[1].trim() : null;
+            }
+
+            // 1. Determine Difficulty (respect manual maintainer label if already set)
+            const difficultyLabels = ['difficulty: easy', 'difficulty: medium', 'difficulty: hard'];
+            let chosenDifficulty = difficultyLabels.find((l) => existingLabels.has(l)) || null;
+            let difficultySource = 'maintainer label';
+            let matchedSignals = [];
+
+            if (!chosenDifficulty) {
+              const formDifficulty = extractFormField('Difficulty Level');
+              if (formDifficulty && /^easy$/i.test(formDifficulty)) {
+                chosenDifficulty = 'difficulty: easy';
+                difficultySource = 'issue form selection';
+              } else if (formDifficulty && /^medium$/i.test(formDifficulty)) {
+                chosenDifficulty = 'difficulty: medium';
+                difficultySource = 'issue form selection';
+              } else if (formDifficulty && /^hard$/i.test(formDifficulty)) {
+                chosenDifficulty = 'difficulty: hard';
+                difficultySource = 'issue form selection';
+              }
+            }
+
+            if (!chosenDifficulty) {
+              difficultySource = 'auto-classification';
+
+              if (existingLabels.has('good first issue') || existingLabels.has('documentation')) {
+                chosenDifficulty = 'difficulty: easy';
+                matchedSignals.push(
+                  existingLabels.has('good first issue') ? 'label:good first issue' : 'label:documentation'
+                );
+              } else {
+                let score = 1; // baseline: medium-leaning unless clear easy/hard signals
+
+                const hardKeywords = [
+                  'architecture', 'refactor', 'distributed', 'pipeline', 'algorithm',
+                  'isolation forest', 'local outlier factor', 'lof', 'autoencoder', 'pyod',
+                  'neural', 'data drift', 'drift', 'migration', 'authentication', 'oauth',
+                  'security', 'websocket', 'performance', 'concurrency', 'async', 'docker',
+                  'kubernetes', 'multi-module', 'end-to-end', 'benchmark', 'optimization'
+                ];
+                const mediumKeywords = [
+                  'endpoint', 'fastapi', 'pydantic', 'cli', 'typer', 'component',
+                  'recharts', 'chart', 'upload', 'parquet', 'json', 'csv',
+                  'validation', 'regex', 'unit test', 'pytest', 'error handling',
+                  'pagination', 'filter', 'detector', 'profiler', 'dashboard'
+                ];
+                const easyKeywords = [
+                  'typo', 'readme', 'docs', 'documentation', 'docstring', 'comment',
+                  'badge', 'css', 'color', 'spacing', 'alignment', 'tooltip',
+                  'sample.csv', 'example', 'formatting', 'lint', 'spelling', 'dark mode'
+                ];
+
+                for (const kw of hardKeywords) {
+                  if (text.includes(kw)) {
+                    score += 3;
+                    matchedSignals.push(`+${kw}`);
+                  }
+                }
+                for (const kw of mediumKeywords) {
+                  if (text.includes(kw)) {
+                    score += 1;
+                    matchedSignals.push(`~${kw}`);
+                  }
+                }
+                for (const kw of easyKeywords) {
+                  if (text.includes(kw)) {
+                    score -= 2;
+                    matchedSignals.push(`-${kw}`);
+                  }
+                }
+
+                // Checklist / length complexity factor
+                const checklistCount = (body.match(/-\s*\[[ x]\]/gi) || []).length;
+                if (checklistCount >= 5 || body.length >= 1500) {
+                  score += 2;
+                  matchedSignals.push('broad-scope');
+                }
+
+                if (score <= 0) {
+                  chosenDifficulty = 'difficulty: easy';
+                } else if (score <= 3) {
+                  chosenDifficulty = 'difficulty: medium';
+                } else {
+                  chosenDifficulty = 'difficulty: hard';
+                }
+              }
+            }
+
+            // 2. Determine SWOC Track (if none already set)
+            const trackLabels = ['track:ml', 'track:backend', 'track:frontend', 'track:cli'];
+            const hasTrack = trackLabels.some((l) => existingLabels.has(l));
+            const labelsToAdd = [];
+
+            if (!existingLabels.has('swoc')) {
+              labelsToAdd.push('swoc');
+            }
+            if (!existingLabels.has(chosenDifficulty)) {
+              labelsToAdd.push(chosenDifficulty);
+            }
+
+            const detectedTracks = [];
+            if (!hasTrack) {
+              const formTrack = extractFormField('SWOC Track') || '';
+              if (/track:ml/i.test(formTrack)) detectedTracks.push('track:ml');
+              else if (/track:backend/i.test(formTrack)) detectedTracks.push('track:backend');
+              else if (/track:frontend/i.test(formTrack)) detectedTracks.push('track:frontend');
+              else if (/track:cli/i.test(formTrack)) detectedTracks.push('track:cli');
+              else {
+                if (/(sklearn|pyod|scipy|anomaly|outlier|drift|ml\b|datasentry|pandas|numpy)/i.test(text)) {
+                  detectedTracks.push('track:ml');
+                }
+                if (/(fastapi|backend|pydantic|endpoint|api|uvicorn|database)/i.test(text)) {
+                  detectedTracks.push('track:backend');
+                }
+                if (/(react|frontend|tailwind|recharts|tsx|vite|ui\b|css|component)/i.test(text)) {
+                  detectedTracks.push('track:frontend');
+                }
+                if (/(typer|cli\b|rich|terminal|command-line|command line)/i.test(text)) {
+                  detectedTracks.push('track:cli');
+                }
+              }
+              for (const t of detectedTracks) {
+                if (!existingLabels.has(t)) labelsToAdd.push(t);
+              }
+            } else {
+              for (const t of trackLabels) {
+                if (existingLabels.has(t)) detectedTracks.push(t);
+              }
+            }
+
+            if (labelsToAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: issue.number,
+                labels: labelsToAdd,
+              });
+            }
+
+            // 3. Post or update a single triage summary comment
+            const marker = '<!-- swoc-triage-bot -->';
+            const difficultyBadgeMap = {
+              'difficulty: easy': '🟢 **Easy**',
+              'difficulty: medium': '🟡 **Medium**',
+              'difficulty: hard': '🔴 **Hard**',
+            };
+            const diffDisplay = difficultyBadgeMap[chosenDifficulty] || chosenDifficulty;
+            const tracksDisplay = detectedTracks.length > 0
+              ? detectedTracks.map((t) => `\`${t}\``).join(', ')
+              : '_General / Unspecified_';
+            const signalsLine = matchedSignals.length > 0
+              ? `\n- **Signals detected:** \`${matchedSignals.slice(0, 6).join('`, `')}\``
+              : '';
+
+            const commentBody = [
+              marker,
+              `### 🤖 SWOC Issue Triage`,
+              `- **Difficulty Level:** ${diffDisplay} *(via ${difficultySource})*`,
+              `- **Track:** ${tracksDisplay}${signalsLine}`,
+              '',
+              `_Maintainers can override the difficulty anytime by swapping the \`difficulty:*\` label._`,
+            ].join('\n');
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: issue.number,
+              per_page: 50,
+            });
+            const existingBotComment = comments.find((c) => (c.body || '').includes(marker));
+
+            if (existingBotComment) {
+              if (existingBotComment.body !== commentBody) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existingBotComment.id,
+                  body: commentBody,
+                });
+              }
+            } else if (context.payload.action === 'opened') {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: commentBody,
+              });
+            }

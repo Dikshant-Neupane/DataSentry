@@ -2,6 +2,7 @@ import sys
 import json
 from pathlib import Path
 from typing import Optional
+
 import typer
 from rich.console import Console
 from rich.panel import Panel
@@ -42,6 +43,7 @@ app = typer.Typer(
     help="DataSentry: All-in-One Data Quality, Profiling & ML Anomaly Detection Platform",
     add_completion=False,
 )
+
 console = Console(legacy_windows=False)
 
 
@@ -54,6 +56,7 @@ def profile(
     📊 Run deep statistical and semantic profiling on a dataset.
     """
     path = Path(filepath)
+
     if not path.exists():
         console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
         raise typer.Exit(code=1)
@@ -62,7 +65,6 @@ def profile(
         profiler = load_profiler(filepath)
         report = profiler.run_profile()
 
-    # Summary Panel
     summary = report["summary"]
     score_data = report["quality_score"]
 
@@ -78,7 +80,6 @@ def profile(
         )
     )
 
-    # Columns Table
     table = Table(title="Column Details", show_header=True, header_style="bold magenta")
     table.add_column("Column", style="dim")
     table.add_column("Type")
@@ -88,12 +89,14 @@ def profile(
 
     for col_name, col_data in report["columns"].items():
         summary_str = ""
+
         if "min" in col_data:
             summary_str = f"[{col_data['min']} .. {col_data['max']}], mean={col_data['mean']}"
         elif "top_values" in col_data:
             summary_str = ", ".join(list(col_data["top_values"].keys())[:3])
 
         null_color = "red" if col_data["null_count"] > 0 else "green"
+
         table.add_row(
             col_name,
             col_data["semantic_type"],
@@ -104,10 +107,11 @@ def profile(
 
     console.print(table)
 
-    # Cleaning suggestions
     suggestions = report.get("cleaning_suggestions", [])
+
     if suggestions:
         console.print("\n[bold yellow]💡 Intelligent Cleaning Suggestions:[/bold yellow]")
+
         for s in suggestions:
             console.print(f"  • [{s['severity'].upper()}] {s['message']}")
 
@@ -125,6 +129,7 @@ def validate(
     ✅ Execute deterministic data validation rules with pass/fail exit codes.
     """
     path = Path(filepath)
+
     if not path.exists():
         console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
         raise typer.Exit(code=1)
@@ -132,14 +137,21 @@ def validate(
     df = load_profiler(filepath).df
 
     rules = []
+
     if rules_file and Path(rules_file).exists():
         with open(rules_file, "r") as f:
             rules_data = json.load(f)
             rules = rules_data.get("rules", rules_data if isinstance(rules_data, list) else [])
+    elif rules_file:
+        console.print(f"[bold red]Error:[/bold red] Rules file '{rules_file}' does not exist.")
+        raise typer.Exit(code=1)
     else:
-        # Default baseline rules
         rules = [
-            {"type": "not_null", "column": df.columns[0], "description": f"Primary column '{df.columns[0]}' not null"},
+            {
+                "type": "not_null",
+                "column": df.columns[0],
+                "description": f"Primary column '{df.columns[0]}' not null",
+            },
         ]
 
     validator = DataValidator(df, rules)
@@ -153,6 +165,7 @@ def validate(
 
     for r in result["results"]:
         status_str = "[bold green]PASS[/bold green]" if r["passed"] else "[bold red]FAIL[/bold red]"
+
         table.add_row(
             r["type"],
             r["description"],
@@ -172,20 +185,43 @@ def validate(
 @app.command()
 def detect_anomalies(
     filepath: str = typer.Argument(..., help="Path to the CSV or Parquet file"),
-    contamination: float = typer.Option(0.05, "--contamination", "-c", help="Expected contamination proportion (0.01 - 0.20)"),
+    contamination: float = typer.Option(
+        0.05,
+        "--contamination",
+        "-c",
+        help="Expected contamination proportion (0.01 - 0.20)",
+    ),
+    algorithm: str = typer.Option(
+        "isolation_forest",
+        "--algorithm",
+        "-a",
+        help="Algorithm: isolation_forest or lof",
+    ),
 ):
     """
-    🤖 Run unsupervised Machine Learning Anomaly Detection (Isolation Forest).
+    🤖 Run unsupervised ML anomaly detection using Isolation Forest or LOF.
     """
     path = Path(filepath)
+
     if not path.exists():
         console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
         raise typer.Exit(code=1)
 
-    with console.status("[bold magenta]Training Isolation Forest and scoring rows...[/bold magenta]"):
+    with console.status(
+        f"[bold magenta]Training {algorithm} and scoring rows...[/bold magenta]"
+    ):
         df = load_profiler(filepath).df
-        detector = MLAnomalyDetector(df, contamination=contamination)
-        result = detector.detect_anomalies()
+
+        try:
+            detector = MLAnomalyDetector(
+                df,
+                contamination=contamination,
+                algorithm=algorithm,
+            )
+            result = detector.detect_anomalies()
+        except ValueError as exc:
+            console.print(f"[bold red]Error:[/bold red] {exc}")
+            raise typer.Exit(code=1)
 
     if "error" in result:
         console.print(f"[bold red]Error:[/bold red] {result['error']}")
@@ -195,7 +231,8 @@ def detect_anomalies(
         Panel(
             f"[bold]Algorithm:[/bold] {result['algorithm']} | "
             f"[bold]Evaluated Rows:[/bold] {result['evaluated_rows']} | "
-            f"[bold]Anomalies Flagged:[/bold] [red]{result['total_anomalies']} ({result['anomaly_percentage']}%) [/red]",
+            f"[bold]Anomalies Flagged:[/bold] "
+            f"[red]{result['total_anomalies']} ({result['anomaly_percentage']}%) [/red]",
             title="🤖 ML Tabular Anomaly Detection",
             border_style="magenta",
         )
@@ -209,7 +246,10 @@ def detect_anomalies(
         table.add_column("Data Snapshot")
 
         for item in result["anomalies"][:10]:
-            snapshot = ", ".join([f"{k}: {v}" for k, v in list(item["data"].items())[:3]])
+            snapshot = ", ".join(
+                [f"{k}: {v}" for k, v in list(item["data"].items())[:3]]
+            )
+
             table.add_row(
                 str(item["row_index"]),
                 f"{item['anomaly_score']:.3f}",
@@ -218,6 +258,7 @@ def detect_anomalies(
             )
 
         console.print(table)
+
     else:
         console.print("[green]No high-confidence anomalies detected.[/green]")
 
@@ -231,10 +272,22 @@ def report(
     """
     📑 Generate a complete standalone HTML or JSON Data Quality Report.
     """
+    path = Path(filepath)
+
+    if not path.exists():
+        console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+        raise typer.Exit(code=1)
+
+    report_format = format.lower()
+
+    if report_format not in ("html", "json"):
+        console.print("[bold red]Error:[/bold red] Report format must be 'html' or 'json'.")
+        raise typer.Exit(code=1)
+
     profiler = load_profiler(filepath)
     profile_data = profiler.run_profile()
 
-    if format.lower() == "html":
+    if report_format == "html":
         generate_html_report(profile_data, output)
         console.print(f"[bold green]Successfully generated HTML report at: {output}[/bold green]")
     else:
@@ -251,6 +304,7 @@ def serve(
     🌐 Start the DataSentry FastAPI backend server.
     """
     import uvicorn
+
     console.print(f"[bold green]Starting DataSentry Backend API on http://{host}:{port}...[/bold green]")
     uvicorn.run("backend.main:app", host=host, port=port, reload=True)
 

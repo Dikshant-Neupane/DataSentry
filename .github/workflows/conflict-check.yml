@@ -1,0 +1,26 @@
+name: "SWOC Detect Merge Conflicts"
+
+on:
+  push:
+    branches: [main, master, dev]
+  pull_request_target:
+    branches: [main, master, dev]
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check-conflicts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check open PRs for merge conflicts
+        uses: eps1lon/actions-label-merge-conflict@v3
+        with:
+          dirtyLabel: "has-conflict"
+          repoToken: "${{ secrets.GITHUB_TOKEN }}"
+          commentOnDirty: |
+            ⚠️ **Merge conflict detected!**
+            This pull request currently has conflicts against the base branch. Please pull/rebase the latest changes from the base branch and resolve the conflicts so CI checks can run cleanly.
+          commentOnClean: "✅ Merge conflicts have been resolved! Thank you for updating your branch."
