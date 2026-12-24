@@ -1,3 +1,4 @@
+from datasentry.core import profiler
 import pytest
 import pandas as pd
 from datasentry.core.profiler import DataProfiler
@@ -30,7 +31,6 @@ def test_profiler_summary(sample_dataframe):
     assert report["summary"]["duplicate_rows"] == 1
     assert report["summary"]["total_missing_cells"] == 1
 
-
 def test_profiler_semantic_inference(sample_dataframe):
     profiler = DataProfiler(sample_dataframe)
     report = profiler.run_profile()
@@ -54,7 +54,8 @@ def test_profiler_from_parquet(tmp_path, sample_dataframe):
     sample_dataframe.to_parquet(filepath, index=False)
 
     profiler = DataProfiler.from_parquet(str(filepath))
-    pd.testing.assert_frame_equal(profiler.df, sample_dataframe)    report = profiler.run_profile()
+    pd.testing.assert_frame_equal(profiler.df, sample_dataframe)
+    report = profiler.run_profile()
     assert report["summary"]["row_count"] == 5
     assert report["summary"]["column_count"] == 5
     assert report["summary"]["duplicate_rows"] == 1
