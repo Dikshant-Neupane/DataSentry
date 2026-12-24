@@ -127,6 +127,9 @@ def validate(
         with open(rules_file, "r") as f:
             rules_data = json.load(f)
             rules = rules_data.get("rules", rules_data if isinstance(rules_data, list) else [])
+    elif rules_file:
+        console.print(f"[bold red]Error:[/bold red] Rules file '{rules_file}' does not exist.")
+        raise typer.Exit(code=1)
     else:
         rules = [
             {
@@ -194,13 +197,16 @@ def detect_anomalies(
     ):
         df = pd.read_csv(filepath)
 
-        detector = MLAnomalyDetector(
-            df,
-            contamination=contamination,
-            algorithm=algorithm,
-        )
-
-        result = detector.detect_anomalies()
+        try:
+            detector = MLAnomalyDetector(
+                df,
+                contamination=contamination,
+                algorithm=algorithm,
+            )
+            result = detector.detect_anomalies()
+        except ValueError as exc:
+            console.print(f"[bold red]Error:[/bold red] {exc}")
+            raise typer.Exit(code=1)
 
     if "error" in result:
         console.print(f"[bold red]Error:[/bold red] {result['error']}")
@@ -251,11 +257,21 @@ def report(
     """
     📑 Generate a complete standalone HTML or JSON Data Quality Report.
     """
+    path = Path(filepath)
+    if not path.exists():
+        console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+        raise typer.Exit(code=1)
+
+    report_format = format.lower()
+    if report_format not in ("html", "json"):
+        console.print("[bold red]Error:[/bold red] Report format must be 'html' or 'json'.")
+        raise typer.Exit(code=1)
+
     df = pd.read_csv(filepath)
     profiler = DataProfiler(df)
     profile_data = profiler.run_profile()
 
-    if format.lower() == "html":
+    if report_format == "html":
         generate_html_report(profile_data, output)
         console.print(f"[bold green]Successfully generated HTML report at: {output}[/bold green]")
     else:

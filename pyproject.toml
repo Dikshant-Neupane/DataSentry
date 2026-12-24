@@ -1,3 +1,4 @@
+
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
@@ -36,7 +37,7 @@ dependencies = [
 datasentry = "datasentry.cli:app"
 
 [tool.setuptools.packages.find]
-include = ["datasentry*"]
+include = ["datasentry*", "backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -196,6 +196,18 @@ class DataProfiler:
 
     def run_profile(self) -> Dict[str, Any]:
         """Execute full profiling suite and return structured JSON."""
+        sample_data = []
+        for _, row in self.df.head(10).iterrows():
+            sample_row = {}
+            for column, value in row.items():
+                if pd.isna(value):
+                    sample_row[column] = None
+                elif hasattr(value, "item"):
+                    sample_row[column] = value.item()
+                else:
+                    sample_row[column] = value
+            sample_data.append(sample_row)
+
         return {
             "summary": {
                 "row_count": int(self.df.shape[0]),
@@ -208,5 +220,5 @@ class DataProfiler:
             "columns": self.profile_columns(),
             "correlations": self.correlation_matrix(),
             "cleaning_suggestions": self.generate_cleaning_suggestions(),
-            "sample_data": self.df.head(10).fillna("").to_dict(orient="records"),
+            "sample_data": sample_data,
         }

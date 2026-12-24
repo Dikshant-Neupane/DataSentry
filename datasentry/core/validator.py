@@ -73,6 +73,9 @@ class DataValidator:
                 series = pd.to_numeric(self.df[col], errors="coerce")
 
                 mask = pd.Series(False, index=self.df.index)
+                original_non_null = self.df[col].notna()
+                invalid_numeric = original_non_null & series.isna()
+                mask = mask | invalid_numeric
                 if min_val is not None:
                     mask = mask | (series < min_val)
                 if max_val is not None:
@@ -104,7 +107,15 @@ class DataValidator:
 
             elif rule_type == "regex":
                 pattern_str = rule.get("pattern", "")
-                compiled_pattern = re.compile(pattern_str)
+                try:
+                    compiled_pattern = re.compile(pattern_str)
+                except (re.error, TypeError) as exc:
+                    res["passed"] = False
+                    res["violations_count"] = 0
+                    res["error_message"] = f"Invalid regex pattern '{pattern_str}': {exc}"
+                    total_failed_rules += 1
+                    results.append(res)
+                    continue
                 non_null_series = self.df[col].dropna().astype(str)
                 match_mask = non_null_series.apply(lambda x: bool(compiled_pattern.match(x)))
                 violations = int((~match_mask).sum())
@@ -116,6 +127,11 @@ class DataValidator:
                     res["sample_violating_values"] = violating_rows[col].tolist()[:5]
                     res["error_message"] = f"{violations} values failed regex pattern '{pattern_str}'."
                     total_failed_rules += 1
+
+            else:
+                res["passed"] = False
+                res["error_message"] = f"Unsupported validation rule type: {rule_type}"
+                total_failed_rules += 1
 
             results.append(res)
 
