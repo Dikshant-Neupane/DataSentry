@@ -1,0 +1,51 @@
+name: "SWOC Bug Report"
+description: "Report a bug or unexpected behavior in DataSentry"
+title: "[Bug]: "
+labels: ["bug", "swoc"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please provide clear reproduction steps so the SWOC triage bot can classify the issue difficulty and assign it cleanly.
+
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: "Difficulty Level"
+      description: "Choose a difficulty tier or leave on Auto-detect for the SWOC bot to estimate it."
+      options:
+        - "Auto-detect (let bot decide)"
+        - "Easy"
+        - "Medium"
+        - "Hard"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: track
+    attributes:
+      label: "SWOC Track"
+      description: "Where did the bug occur?"
+      options:
+        - "Auto-detect"
+        - "ML (track:ml)"
+        - "Backend (track:backend)"
+        - "Frontend (track:frontend)"
+        - "CLI (track:cli)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Bug Description & Steps to Reproduce"
+      description: "What happened, what did you expect, and how can we reproduce it?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Logs / Environment (Optional)"
+      description: "Paste any stack trace, Python/Node version, or sample CSV details."
+      render: shell
