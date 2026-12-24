@@ -1,4 +1,5 @@
 import json
+import math
 from typing import Any, Dict
 from jinja2 import Template
 
@@ -147,5 +148,16 @@ def generate_html_report(profile_data: Dict[str, Any], output_path: str) -> None
 
 
 def generate_json_report(data: Dict[str, Any], output_path: str) -> None:
+    def json_safe(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: json_safe(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [json_safe(item) for item in value]
+        if hasattr(value, "item"):
+            value = value.item()
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        return value
+
     with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+        json.dump(json_safe(data), f, indent=2, allow_nan=False)
