@@ -8,6 +8,22 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 import pandas as pd
+from datasentry.core.profiler import DataProfiler
+
+def load_profiler(filepath: str) -> DataProfiler:
+    """Load a CSV or Parquet file into DataProfiler."""
+    file_extension = Path(filepath).suffix.lower()
+
+    if file_extension == ".csv":
+        return DataProfiler.from_csv(filepath)
+
+    elif file_extension in [".parquet", ".pq"]:
+        return DataProfiler.from_parquet(filepath)
+
+    else:
+        raise typer.BadParameter(
+            "Unsupported file format. Please provide a CSV or Parquet file."
+        )
 
 if sys.platform == "win32":
     try:
@@ -18,7 +34,6 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-from datasentry.core.profiler import DataProfiler
 from datasentry.core.validator import DataValidator
 from datasentry.core.ml_anomaly import MLAnomalyDetector
 from datasentry.core.reporter import generate_html_report, generate_json_report
@@ -34,7 +49,7 @@ console = Console(legacy_windows=False)
 
 @app.command()
 def profile(
-    filepath: str = typer.Argument(..., help="Path to CSV dataset to profile"),
+    filepath: str = typer.Argument(..., help="Path to the CSV or Parquet file"),
     output_json: Optional[str] = typer.Option(None, "--json", help="Save profile output to JSON"),
 ):
     """
@@ -47,7 +62,7 @@ def profile(
         raise typer.Exit(code=1)
 
     with console.status(f"[bold cyan]Profiling {path.name}...[/bold cyan]"):
-        profiler = DataProfiler.from_csv(filepath)
+        profiler = load_profiler(filepath)
         report = profiler.run_profile()
 
     summary = report["summary"]
@@ -107,7 +122,7 @@ def profile(
 
 @app.command()
 def validate(
-    filepath: str = typer.Argument(..., help="Path to CSV dataset"),
+    filepath: str = typer.Argument(..., help="Path to the CSV or Parquet file"),
     rules_file: Optional[str] = typer.Option(None, "--rules", "-r", help="Path to JSON validation rules file"),
 ):
     """
@@ -119,7 +134,7 @@ def validate(
         console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
         raise typer.Exit(code=1)
 
-    df = pd.read_csv(filepath)
+    df = load_profiler(filepath).df
 
     rules = []
 
@@ -169,7 +184,7 @@ def validate(
 
 @app.command()
 def detect_anomalies(
-    filepath: str = typer.Argument(..., help="Path to CSV dataset"),
+    filepath: str = typer.Argument(..., help="Path to the CSV or Parquet file"),
     contamination: float = typer.Option(
         0.05,
         "--contamination",
@@ -195,7 +210,7 @@ def detect_anomalies(
     with console.status(
         f"[bold magenta]Training {algorithm} and scoring rows...[/bold magenta]"
     ):
-        df = pd.read_csv(filepath)
+        df = load_profiler(filepath).df
 
         try:
             detector = MLAnomalyDetector(
@@ -250,7 +265,7 @@ def detect_anomalies(
 
 @app.command()
 def report(
-    filepath: str = typer.Argument(..., help="Path to CSV dataset"),
+    filepath: str = typer.Argument(..., help="Path to the CSV or Parquet file"),
     output: str = typer.Option("report.html", "--output", "-o", help="Output report filename"),
     format: str = typer.Option("html", "--format", "-f", help="Report format: html or json"),
 ):
@@ -258,17 +273,18 @@ def report(
     📑 Generate a complete standalone HTML or JSON Data Quality Report.
     """
     path = Path(filepath)
+
     if not path.exists():
         console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
         raise typer.Exit(code=1)
 
     report_format = format.lower()
+
     if report_format not in ("html", "json"):
         console.print("[bold red]Error:[/bold red] Report format must be 'html' or 'json'.")
         raise typer.Exit(code=1)
 
-    df = pd.read_csv(filepath)
-    profiler = DataProfiler(df)
+    profiler = load_profiler(filepath)
     profile_data = profiler.run_profile()
 
     if report_format == "html":

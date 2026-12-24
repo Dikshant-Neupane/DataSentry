@@ -23,6 +23,12 @@ class DataProfiler:
         df = pd.read_csv(filepath, **kwargs)
         return cls(df)
 
+    @classmethod
+    def from_parquet(cls, filepath: str, **kwargs) -> "DataProfiler":
+        """Load a Parquet file and initialize the profiler"""
+        df = pd.read_parquet(filepath, **kwargs)
+        return cls(df)
+
     def infer_semantic_type(self, series: pd.Series) -> str:
         """Infer semantic type beyond basic pandas dtypes."""
         non_null = series.dropna().astype(str)
