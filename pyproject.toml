@@ -35,6 +35,9 @@ dependencies = [
 [project.scripts]
 datasentry = "datasentry.cli:app"
 
+[tool.setuptools.packages.find]
+include = ["datasentry*", "backend*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
