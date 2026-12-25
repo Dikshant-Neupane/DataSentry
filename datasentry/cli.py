@@ -35,6 +35,7 @@ if sys.platform == "win32":
         pass
 
 from datasentry.core.validator import DataValidator
+from datasentry.core.drift import DriftDetector
 from datasentry.core.ml_anomaly import MLAnomalyDetector
 from datasentry.core.reporter import generate_html_report, generate_json_report
 
@@ -261,6 +262,67 @@ def detect_anomalies(
 
     else:
         console.print("[green]No high-confidence anomalies detected.[/green]")
+
+
+@app.command()
+def drift(
+    reference_file: str = typer.Argument(..., help="Path to the reference CSV or Parquet file"),
+    current_file: str = typer.Argument(..., help="Path to the current CSV or Parquet file"),
+    alpha: float = typer.Option(0.05, "--alpha", "-a", help="Significance level for the KS test"),
+    output_json: Optional[str] = typer.Option(None, "--json", help="Save drift output to JSON"),
+):
+    """
+    📉 Detect data drift between a reference and a current dataset (KS test).
+    """
+    for filepath in (reference_file, current_file):
+        if not Path(filepath).exists():
+            console.print(f"[bold red]Error:[/bold red] File '{filepath}' does not exist.")
+            raise typer.Exit(code=1)
+
+    reference_df = load_profiler(reference_file).df
+    current_df = load_profiler(current_file).df
+
+    try:
+        result = DriftDetector(reference_df, current_df, alpha=alpha).detect()
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1)
+
+    summary = result["summary"]
+    console.print(
+        Panel(
+            f"[bold]Tested Columns:[/bold] {summary['tested_columns']} | "
+            f"[bold]Drifted:[/bold] [red]{summary['drifted_columns']} "
+            f"({summary['drift_share'] * 100:.1f}%)[/red] | "
+            f"[bold]Alpha:[/bold] {result['alpha']}",
+            title="📉 Data Drift Summary",
+            border_style="cyan",
+        )
+    )
+
+    table = Table(title="Column Drift (Kolmogorov-Smirnov)", show_header=True, header_style="bold magenta")
+    table.add_column("Column", style="dim")
+    table.add_column("KS Statistic", justify="right")
+    table.add_column("P Value", justify="right")
+    table.add_column("Drift", justify="center")
+
+    for col_name, col_data in result["columns"].items():
+        drift_str = "[bold red]YES[/bold red]" if col_data["drift"] else "[green]no[/green]"
+        table.add_row(
+            col_name,
+            f"{col_data['ks_statistic']:.4f}",
+            f"{col_data['p_value']:.4g}",
+            drift_str,
+        )
+
+    console.print(table)
+
+    for col_name, reason in result["skipped_columns"].items():
+        console.print(f"  • Skipped '{col_name}': {reason}")
+
+    if output_json:
+        generate_json_report(result, output_json)
+        console.print(f"\n[green]Saved JSON drift report to {output_json}[/green]")
 
 
 @app.command()
