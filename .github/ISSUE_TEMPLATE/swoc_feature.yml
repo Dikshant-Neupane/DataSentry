@@ -1,0 +1,57 @@
+name: "SWOC Feature / Enhancement"
+description: "Propose a new feature, algorithm, endpoint, CLI command, or UI improvement for SWOC"
+title: "[Feat]: "
+labels: ["enhancement", "swoc"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for contributing to **DataSentry** during **SWOC**! Fill out the details below so maintainers and the triage bot can assign a difficulty level and track.
+
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: "Difficulty Level"
+      description: "Choose a difficulty tier or leave on Auto-detect for the SWOC bot to estimate it."
+      options:
+        - "Auto-detect (let bot decide)"
+        - "Easy"
+        - "Medium"
+        - "Hard"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: track
+    attributes:
+      label: "SWOC Track"
+      description: "Which area of DataSentry does this issue target?"
+      options:
+        - "Auto-detect"
+        - "ML (track:ml)"
+        - "Backend (track:backend)"
+        - "Frontend (track:frontend)"
+        - "CLI (track:cli)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: "Feature Summary"
+      description: "Describe what you want to build and why it is useful."
+      placeholder: "E.g., Add Z-score anomaly detector module to datasentry/..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: "Proposed Implementation / Acceptance Criteria"
+      description: "List the files, modules, endpoints, or tests you expect to add or update."
+      placeholder: |
+        - [ ] Implement core logic
+        - [ ] Add unit tests in tests/
+        - [ ] Update CLI / API / UI if applicable
+    validations:
+      required: true

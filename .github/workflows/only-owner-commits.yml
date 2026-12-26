@@ -1,0 +1,39 @@
+name: Only Owner Commits
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+jobs:
+  verify-author:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify all commits belong to Subhash21022
+        run: |
+          ALLOWED_EMAILS="subhashbabu869@gmail\.com|222251368\+Subhash21022@users\.noreply\.github\.com"
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          else
+            RANGE="HEAD"
+          fi
+
+          BAD_AUTHORS=$(git log "$RANGE" --format="%H %ae" | grep -Ev " ($ALLOWED_EMAILS)$" || true)
+          if [ -n "$BAD_AUTHORS" ]; then
+            echo "Error: Disallowed author email(s) found:"
+            echo "$BAD_AUTHORS"
+            exit 1
+          fi
+
+          CO_AUTHORS=$(git log "$RANGE" --grep="Co-authored-by:" -i --oneline || true)
+          if [ -n "$CO_AUTHORS" ]; then
+            echo "Error: Co-authored-by trailers are not allowed:"
+            echo "$CO_AUTHORS"
+            exit 1
+          fi
