@@ -1,16 +1,4 @@
-# 🛡️ DataSentry: All-in-One Data Quality Platform
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Status-Active_Development-brightgreen.svg" alt="Status" />
-  <img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg?logo=python" alt="Python" />
-  <img src="https://img.shields.io/badge/Frontend-React_18_%7C_TypeScript-61dafb.svg?logo=react" alt="React" />
-  <img src="https://img.shields.io/badge/Backend-FastAPI-009688.svg?logo=fastapi" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/ML-Scikit--Learn_%7C_PyOD-F7931E.svg?logo=scikit-learn" alt="ML" />
-  <img src="https://img.shields.io/badge/Styling-Tailwind_CSS-38bdf8.svg?logo=tailwindcss" alt="Tailwind" />
-  <img src="https://img.shields.io/badge/CLI-Typer_%2B_Rich-4B8BBE.svg" alt="CLI" />
-  <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License" />
-  <img src="https://img.shields.io/badge/Contributions-Welcome-orange.svg" alt="Contributions Welcome" />
-</p>
+# DataSentry: All-in-One Data Quality Platform
 
 ---
 
