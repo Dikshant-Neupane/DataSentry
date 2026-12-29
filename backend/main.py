@@ -150,5 +150,5 @@ async def generate_html(file: UploadFile = File(...)):
     df = parse_csv_upload(content)
     profiler = DataProfiler(df)
     profile_data = profiler.run_profile()
-    template = Template(HTML_TEMPLATE)
+    template = Template(HTML_TEMPLATE, autoescape=True)
     return template.render(profile=profile_data)
