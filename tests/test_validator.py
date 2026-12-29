@@ -103,3 +103,16 @@ def test_validator_rejects_unknown_preset():
 
     assert result["success"] is False
     assert "Unknown regex preset" in result["results"][0]["error_message"]
+
+
+@pytest.mark.parametrize("rule", [
+    {"type": "allowed_values", "values": ["ok"]},
+    {"type": "regex", "pattern": "^ok$"},
+])
+def test_violation_samples_exclude_valid_rows_with_same_index(rule):
+    df = pd.DataFrame({"status": ["ok", None, "bad", "wrong"]}, index=[7] * 4)
+    result = DataValidator(df, [dict(rule, column="status")]).validate()["results"][0]
+
+    assert result["violations_count"] == 2
+    assert result["violation_indices"] == [7, 7]
+    assert result["sample_violating_values"] == ["bad", "wrong"]

@@ -107,9 +107,9 @@ class DataValidator:
                 if violations > 0:
                     res["passed"] = False
                     res["violations_count"] = violations
-                    violating_rows = self.df.loc[non_null_series[invalid_mask].index]
+                    violating_rows = non_null_series[invalid_mask]
                     res["violation_indices"] = violating_rows.index.tolist()[:10]
-                    res["sample_violating_values"] = violating_rows[col].unique().tolist()[:5]
+                    res["sample_violating_values"] = violating_rows.unique().tolist()[:5]
                     res["error_message"] = f"{violations} values not in allowed set {allowed}."
                     total_failed_rules += 1
 
@@ -137,8 +137,8 @@ class DataValidator:
                     results.append(res)
                     continue
 
-                non_null_series = self.df[col].dropna().astype(str)
-                match_mask = non_null_series.apply(
+                non_null_series = self.df[col].dropna()
+                match_mask = non_null_series.astype(str).apply(
                     lambda x: bool(compiled_pattern.match(x))
                 )
                 violations = int((~match_mask).sum())
@@ -146,9 +146,9 @@ class DataValidator:
                 if violations > 0:
                     res["passed"] = False
                     res["violations_count"] = violations
-                    violating_rows = self.df.loc[non_null_series[~match_mask].index]
+                    violating_rows = non_null_series[~match_mask]
                     res["violation_indices"] = violating_rows.index.tolist()[:10]
-                    res["sample_violating_values"] = violating_rows[col].tolist()[:5]
+                    res["sample_violating_values"] = violating_rows.tolist()[:5]
                     res["error_message"] = f"{violations} values failed regex pattern '{pattern_str}'."
                     total_failed_rules += 1
 
