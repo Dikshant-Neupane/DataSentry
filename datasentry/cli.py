@@ -142,7 +142,14 @@ def validate(
     if rules_file and Path(rules_file).exists():
         with open(rules_file, "r") as f:
             rules_data = json.load(f)
-            rules = rules_data.get("rules", rules_data if isinstance(rules_data, list) else [])
+            if isinstance(rules_data, list):
+                rules = rules_data
+            elif isinstance(rules_data, dict):
+                rules = rules_data.get("rules", [])
+            else:
+                raise typer.BadParameter(
+                    "Rules file must contain a JSON array or an object with a 'rules' array."
+                )
     elif rules_file:
         console.print(f"[bold red]Error:[/bold red] Rules file '{rules_file}' does not exist.")
         raise typer.Exit(code=1)
