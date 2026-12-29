@@ -131,3 +131,17 @@ def test_invalid_n_neighbors(sample_data):
             algorithm="lof",
             n_neighbors=0,
         )
+
+
+def test_anomaly_preserves_large_integer_id(sample_data):
+    sample_data["salary"] = sample_data["salary"].astype(float)
+    sample_data["id"] = [2**53 + 1 + 2 * i for i in range(len(sample_data))]
+    result = MLAnomalyDetector(sample_data, contamination=0.1).detect_anomalies(
+        feature_columns=["salary"]
+    )
+
+    assert result["anomalies"]
+    for anomaly in result["anomalies"]:
+        identifier = anomaly["data"]["id"]
+        assert isinstance(identifier, int)
+        assert identifier == sample_data["id"].iat[anomaly["row_index"]]

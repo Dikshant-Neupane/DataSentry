@@ -174,7 +174,9 @@ class MLAnomalyDetector:
 
         for idx in anomaly_indices:
             row_data = {}
-            for column, value in self.df.iloc[idx].items():
+            # Read each scalar from its column to avoid coercing integer IDs to floats.
+            for pos, column in enumerate(self.df.columns):
+                value = self.df.iat[idx, pos]
                 if pd.isna(value):
                     row_data[column] = None
                 elif hasattr(value, "item"):
