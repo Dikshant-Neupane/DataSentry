@@ -103,3 +103,16 @@ def test_parquet_profiler_quality_score(sample_parquet):
 
     assert 0 <= score_data["score"] <= 100
     assert score_data["grade"] in ["A", "B", "C", "D", "F"]
+
+
+@pytest.mark.parametrize("dtype", ["bool", "boolean"])
+def test_boolean_profile_counts_categories(dtype):
+    values = [True, False, True]
+    if dtype == "boolean":
+        values.append(pd.NA)
+    df = pd.DataFrame({"enabled": pd.Series(values, dtype=dtype)})
+    column = DataProfiler(df).run_profile()["columns"]["enabled"]
+
+    assert column["semantic_type"] == "boolean"
+    assert column["top_values"] == {"True": 2, "False": 1}
+    assert column["null_count"] == int(dtype == "boolean")

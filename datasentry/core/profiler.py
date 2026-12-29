@@ -78,7 +78,11 @@ class DataProfiler:
                 "distinct_percentage": round((distinct_count / total_rows) * 100, 2) if total_rows > 0 else 0,
             }
 
-            if pd.api.types.is_numeric_dtype(series) and distinct_count > 0:
+            if (
+                pd.api.types.is_numeric_dtype(series)
+                and not pd.api.types.is_bool_dtype(series)
+                and distinct_count > 0
+            ):
                 clean_num = series.dropna()
                 if len(clean_num) > 0:
                     skewness = None if distinct_count == 1 else 0.0
