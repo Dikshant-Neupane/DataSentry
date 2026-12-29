@@ -141,7 +141,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
 
 def generate_html_report(profile_data: Dict[str, Any], output_path: str) -> None:
-    template = Template(HTML_TEMPLATE)
+    template = Template(HTML_TEMPLATE, autoescape=True)
     html_content = template.render(profile=profile_data)
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html_content)

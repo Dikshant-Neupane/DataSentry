@@ -141,3 +141,18 @@ def test_api_anomalies_upload_lof():
     data = response.json()
     assert data["algorithm"] == "LOF"
     assert data["total_anomalies"] >= 1
+def test_html_report_escapes_column_names():
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    client = TestClient(app)
+    csv = b"<img src=x onerror=alert(1)>\n1\n2\n3\n"
+
+    response = client.post(
+        "/api/report/html",
+        files={"file": ("test.csv", csv, "text/csv")},
+    )
+
+    assert response.status_code == 200
+    assert "<img src=x" not in response.text
+    assert "&lt;img src=x" in response.text
