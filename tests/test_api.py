@@ -156,3 +156,34 @@ def test_html_report_escapes_column_names():
     assert response.status_code == 200
     assert "<img src=x" not in response.text
     assert "&lt;img src=x" in response.text
+
+
+def test_api_profile_and_report_handle_infinite_values():
+    csv = b"mixed,all_inf\n1.0,inf\n2.0,-inf\ninf,inf\n-inf,-inf\n"
+
+    profile_response = client.post(
+        "/api/profile",
+        files={"file": ("inf.csv", csv, "text/csv")},
+    )
+    assert profile_response.status_code == 200
+    data = profile_response.json()
+
+    mixed = data["columns"]["mixed"]
+    assert mixed["min"] == 1.0
+    assert mixed["max"] == 2.0
+    assert mixed["mean"] == 1.5
+    assert sum(bucket["count"] for bucket in mixed["distribution"]) == 2
+
+    all_inf = data["columns"]["all_inf"]
+    assert "min" not in all_inf
+    assert "distribution" not in all_inf
+    assert data["sample_data"][0]["all_inf"] is None
+    assert data["sample_data"][2]["mixed"] is None
+
+    report_response = client.post(
+        "/api/report/html",
+        files={"file": ("inf.csv", csv, "text/csv")},
+    )
+    assert report_response.status_code == 200
+    assert "mixed" in report_response.text
+    assert "all_inf" in report_response.text
