@@ -1,8 +1,28 @@
+import math
 import re
 from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 from scipy import stats
+
+
+def _finite_float(value: Any, decimals: Optional[int] = None) -> Optional[float]:
+    """Convert numeric scalar to a finite float (optionally rounded), or None."""
+    num = float(value)
+    if not math.isfinite(num):
+        return None
+    return round(num, decimals) if decimals is not None else num
+
+
+def _sanitize_sample_value(value: Any) -> Any:
+    """Convert a DataFrame scalar into a JSON-compliant Python value."""
+    if pd.isna(value):
+        return None
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
 
 def _name_tokens(name):
     s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", str(name))  # HTTPAge -> HTTP Age
@@ -88,32 +108,37 @@ class DataProfiler:
                 and distinct_count > 0
             ):
                 clean_num = series.dropna()
-                if len(clean_num) > 0:
-                    skewness = None if distinct_count == 1 else 0.0
-                    if distinct_count > 1 and len(clean_num) > 2:
-                        skewness = float(stats.skew(clean_num))
-                        skewness = round(skewness, 2) if np.isfinite(skewness) else None
+                finite_num = clean_num[np.isfinite(clean_num)]
+                if len(finite_num) > 0:
+                    finite_distinct = int(finite_num.nunique())
+                    skewness = None if finite_distinct == 1 else 0.0
+                    if finite_distinct > 1 and len(finite_num) > 2:
+                        skewness = _finite_float(stats.skew(finite_num), 2)
 
                     col_meta.update({
-                        "min": float(clean_num.min()),
-                        "max": float(clean_num.max()),
-                        "mean": round(float(clean_num.mean()), 2),
-                        "std": round(float(clean_num.std()), 2) if len(clean_num) > 1 else 0.0,
-                        "median": round(float(clean_num.median()), 2),
-                        "q25": round(float(clean_num.quantile(0.25)), 2),
-                        "q75": round(float(clean_num.quantile(0.75)), 2),
-                        "zeros_count": int((clean_num == 0).sum()),
+                        "min": _finite_float(finite_num.min()),
+                        "max": _finite_float(finite_num.max()),
+                        "mean": _finite_float(finite_num.mean(), 2),
+                        "std": _finite_float(finite_num.std(), 2) if len(finite_num) > 1 else 0.0,
+                        "median": _finite_float(finite_num.median(), 2),
+                        "q25": _finite_float(finite_num.quantile(0.25), 2),
+                        "q75": _finite_float(finite_num.quantile(0.75), 2),
+                        "zeros_count": int((finite_num == 0).sum()),
                         "skewness": skewness,
                     })
                     # Sample distribution buckets for charts
-                    counts, bin_edges = np.histogram(clean_num, bins=10)
-                    col_meta["distribution"] = [
-                        {
-                            "bin": f"{round(bin_edges[i], 1)} - {round(bin_edges[i+1], 1)}",
-                            "count": int(counts[i]),
-                        }
-                        for i in range(len(counts))
-                    ]
+                    try:
+                        counts, bin_edges = np.histogram(finite_num, bins=10)
+                    except ValueError:
+                        col_meta["distribution"] = []
+                    else:
+                        col_meta["distribution"] = [
+                            {
+                                "bin": f"{round(float(bin_edges[i]), 1)} - {round(float(bin_edges[i+1]), 1)}",
+                                "count": int(counts[i]),
+                            }
+                            for i in range(len(counts))
+                        ]
             else:
                 # Categorical / text frequencies
                 top_values = series.value_counts(dropna=True).head(5).to_dict()
@@ -215,17 +240,13 @@ class DataProfiler:
 
     def run_profile(self) -> Dict[str, Any]:
         """Execute full profiling suite and return structured JSON."""
-        sample_data = []
-        for _, row in self.df.head(10).iterrows():
-            sample_row = {}
-            for column, value in row.items():
-                if pd.isna(value):
-                    sample_row[column] = None
-                elif hasattr(value, "item"):
-                    sample_row[column] = value.item()
-                else:
-                    sample_row[column] = value
-            sample_data.append(sample_row)
+        sample_data = [
+            {
+                column: _sanitize_sample_value(value)
+                for column, value in row.items()
+            }
+            for _, row in self.df.head(10).iterrows()
+        ]
 
         return {
             "summary": {

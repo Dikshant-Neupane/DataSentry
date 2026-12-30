@@ -116,3 +116,39 @@ def test_boolean_profile_counts_categories(dtype):
     assert column["semantic_type"] == "boolean"
     assert column["top_values"] == {"True": 2, "False": 1}
     assert column["null_count"] == int(dtype == "boolean")
+
+
+def test_profiler_handles_mixed_and_all_infinite_values():
+    df = pd.DataFrame({
+        "mixed": [1.0, 2.0, 3.0, float("inf"), float("-inf")],
+        "one_finite": [5.0, float("inf"), float("-inf"), float("nan"), float("inf")],
+        "all_inf": [float("inf"), float("-inf"), float("inf"), float("-inf"), float("inf")],
+        "nullable_inf": pd.Series([2.0, float("inf"), pd.NA, 4.0, float("-inf")], dtype="Float64"),
+    })
+
+    report = DataProfiler(df).run_profile()
+    json.dumps(report, allow_nan=False)
+
+    mixed = report["columns"]["mixed"]
+    assert mixed["min"] == 1.0
+    assert mixed["max"] == 3.0
+    assert mixed["mean"] == 2.0
+    assert sum(bucket["count"] for bucket in mixed["distribution"]) == 3
+
+    one_finite = report["columns"]["one_finite"]
+    assert one_finite["min"] == 5.0
+    assert one_finite["max"] == 5.0
+    assert one_finite["std"] == 0.0
+    assert one_finite["skewness"] is None
+
+    all_inf = report["columns"]["all_inf"]
+    assert "min" not in all_inf
+    assert "distribution" not in all_inf
+
+    nullable_inf = report["columns"]["nullable_inf"]
+    assert nullable_inf["min"] == 2.0
+    assert nullable_inf["max"] == 4.0
+    assert nullable_inf["null_count"] == 1
+
+    assert report["sample_data"][0]["all_inf"] is None
+    assert report["sample_data"][3]["mixed"] is None
