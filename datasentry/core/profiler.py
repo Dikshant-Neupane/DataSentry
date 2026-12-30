@@ -4,6 +4,10 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+def _name_tokens(name):
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", str(name))  # HTTPAge -> HTTP Age
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s)  # customerAge -> customer Age
+    return set(re.findall(r"[a-z]+", s.lower()))
 
 class DataProfiler:
     """
@@ -149,7 +153,7 @@ class DataProfiler:
         validity_deductions = 0
         for col in self.df.select_dtypes(include=[np.number]).columns:
             # e.g. age or salary should rarely be negative
-            if "age" in col.lower() or "price" in col.lower() or "salary" in col.lower():
+            if "age" in _name_tokens(col) or "price" in col.lower() or "salary" in col.lower():
                 neg_count = (self.df[col] < 0).sum()
                 if neg_count > 0:
                     validity_deductions += min(15, neg_count * 5)
@@ -237,3 +241,4 @@ class DataProfiler:
             "cleaning_suggestions": self.generate_cleaning_suggestions(),
             "sample_data": sample_data,
         }
+
