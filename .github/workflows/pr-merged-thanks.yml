@@ -1,0 +1,33 @@
+name: "SWOC PR Merged Thank You"
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  thank-contributor:
+    if: github.event.pull_request.merged == true && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post thank-you and star reminder on merged PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const author = pr.user.login;
+            const baseBranch = pr.base.ref;
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: pr.number,
+              body: [
+                `🎉 Congratulations @${author}! Your pull request has been **merged** into \`${baseBranch}\`. Thank you for contributing to **DataSentry** during **SWOC**!`,
+                '',
+                `⭐ **Dont Forget to Star My repo** if you enjoyed working on this project!`,
+              ].join('\n'),
+            });
