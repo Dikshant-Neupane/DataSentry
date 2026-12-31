@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { 
-  ShieldCheck, 
-  Upload, 
-  AlertTriangle, 
-  BarChart3, 
-  Cpu, 
-  CheckCircle2, 
-  XCircle, 
-  FileText, 
+import {
+  ShieldCheck,
+  Upload,
+  AlertTriangle,
+  BarChart3,
+  Cpu,
+  CheckCircle2,
+  XCircle,
+  FileText,
   Sparkles,
   Database,
-  ArrowUpRight
+  ArrowUpRight,
+  Search,
+  Download
 } from 'lucide-react';
 
 interface QualityScore {
@@ -38,6 +40,9 @@ interface ColumnMeta {
 export default function App() {
   const [activeTab, setActiveTab] = useState<'profiler' | 'ml' | 'rules' | 'preview'>('profiler');
   const [isUploading, setIsUploading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [semanticFilter, setSemanticFilter] = useState('all');
+
 
   // Demo profile data (populated by backend or default)
   const [profileData, setProfileData] = useState({
@@ -119,6 +124,33 @@ export default function App() {
     if (score >= 70) return 'text-amber-400 border-amber-500/30 bg-amber-500/10';
     return 'text-rose-400 border-rose-500/30 bg-rose-500/10';
   };
+  const semanticTypes = Array.from(
+    new Set(Object.values(profileData.columns).map((col) => col.semantic_type))
+  ).sort();
+
+  const filteredColumns = Object.entries(profileData.columns).filter(([colName, meta]) => {
+    const matchesSearch =
+      meta.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
+      colName.toLowerCase().includes(searchQuery.trim().toLowerCase());
+    const matchesType =
+      semanticFilter === 'all' || meta.semantic_type === semanticFilter;
+    return matchesSearch && matchesType;
+  });
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(profileData, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const baseName = profileData.fileName.replace(/\.[^/.]+$/, '');
+    a.href = url;
+    a.download = `${baseName}-profile.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="min-h-screen bg-[#080d1a] text-slate-100 flex flex-col font-sans">
@@ -148,9 +180,9 @@ export default function App() {
             <span>{isUploading ? 'Analyzing...' : 'Upload CSV'}</span>
             <input type="file" accept=".csv" onChange={handleFileUpload} className="hidden" />
           </label>
-          <a 
-            href="https://github.com" 
-            target="_blank" 
+          <a
+            href="https://github.com"
+            target="_blank"
             rel="noreferrer"
             className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition flex items-center gap-1 border border-slate-700/60"
           >
@@ -162,7 +194,7 @@ export default function App() {
 
       {/* Main Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
-        
+
         {/* Dataset Header Card */}
         <div className="bg-[#0f172a]/70 border border-slate-800/80 rounded-2xl p-6 backdrop-blur flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
           <div className="space-y-1">
@@ -261,10 +293,54 @@ export default function App() {
         {activeTab === 'profiler' && (
           <div className="space-y-6">
             <div className="bg-[#0f172a]/70 border border-slate-800/80 rounded-xl overflow-hidden shadow-lg">
-              <div className="px-6 py-4 border-b border-slate-800/60 flex items-center justify-between">
-                <h3 className="font-semibold text-sm text-slate-200">Schema & Column Metrics</h3>
-                <span className="text-xs text-slate-500">Auto-detected types & statistics</span>
+                            <div className="px-6 py-4 border-b border-slate-800/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold text-sm text-slate-200">Schema & Column Metrics</h3>
+                  <span className="text-xs text-slate-500">
+                    Showing {filteredColumns.length} of {Object.keys(profileData.columns).length} columns
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Search input */}
+                  <div className="relative">
+                    <Search className="h-3.5 w-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search columns..."
+                      className="pl-8 pr-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/70 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  {/* Semantic type filter */}
+                  <select
+                    value={semanticFilter}
+                    onChange={(e) => setSemanticFilter(e.target.value)}
+                    aria-label="Filter by semantic type"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/70 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="all">All types</option>
+                    {semanticTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* Export JSON */}
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700/70 text-xs font-medium text-slate-200 transition"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+                </div>
               </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-900/60 text-slate-400 font-medium border-b border-slate-800">
@@ -278,26 +354,35 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/40 text-slate-300">
-                    {Object.entries(profileData.columns).map(([colName, meta]) => (
-                      <tr key={colName} className="hover:bg-slate-800/30 transition">
-                        <td className="px-6 py-3.5 font-medium text-white">{meta.name}</td>
-                        <td className="px-6 py-3.5">
-                          <span className="px-2 py-0.5 rounded bg-sky-950/70 text-sky-300 border border-sky-800/40 text-[11px] font-mono">
-                            {meta.semantic_type}
-                          </span>
-                        </td>
-                        <td className="px-6 py-3.5 font-mono text-slate-400">{meta.pandas_dtype}</td>
-                        <td className="px-6 py-3.5">
-                          <span className={meta.null_count > 0 ? 'text-rose-400 font-semibold' : 'text-slate-400'}>
-                            {meta.null_count} ({meta.null_percentage}%)
-                          </span>
-                        </td>
-                        <td className="px-6 py-3.5">{meta.distinct_count}</td>
-                        <td className="px-6 py-3.5 text-slate-400">
-                          {meta.min !== undefined ? `[${meta.min} .. ${meta.max}], mean: ${meta.mean}` : 'Categorical text'}
+                                        {filteredColumns.length > 0 ? (
+                      filteredColumns.map(([colName, meta]) => (
+                        <tr key={colName} className="hover:bg-slate-800/30 transition">
+                          <td className="px-6 py-3.5 font-medium text-white">{meta.name}</td>
+                          <td className="px-6 py-3.5">
+                            <span className="px-2 py-0.5 rounded bg-sky-950/70 text-sky-300 border border-sky-800/40 text-[11px] font-mono">
+                              {meta.semantic_type}
+                            </span>
+                          </td>
+                          <td className="px-6 py-3.5 font-mono text-slate-400">{meta.pandas_dtype}</td>
+                          <td className="px-6 py-3.5">
+                            <span className={meta.null_count > 0 ? 'text-rose-400 font-semibold' : 'text-slate-400'}>
+                              {meta.null_count} ({meta.null_percentage}%)
+                            </span>
+                          </td>
+                          <td className="px-6 py-3.5">{meta.distinct_count}</td>
+                          <td className="px-6 py-3.5 text-slate-400">
+                            {meta.min !== undefined ? `[${meta.min} .. ${meta.max}], mean: ${meta.mean}` : 'Categorical text'}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={6} className="px-6 py-8 text-center text-slate-500">
+                          No columns match your search or semantic type filter.
                         </td>
                       </tr>
-                    ))}
+                    )}
+
                   </tbody>
                 </table>
               </div>
