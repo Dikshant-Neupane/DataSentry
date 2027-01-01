@@ -36,21 +36,34 @@ jobs:
             }
 
             // 1. Determine Difficulty (respect manual maintainer label if already set)
-            const difficultyLabels = ['difficulty: easy', 'difficulty: medium', 'difficulty: hard'];
+            const difficultyLabels = ['Easy', 'Medium', 'Hard'];
+            const legacyDifficultyMap = {
+              'difficulty: easy': 'Easy',
+              'difficulty: medium': 'Medium',
+              'difficulty: hard': 'Hard',
+            };
             let chosenDifficulty = difficultyLabels.find((l) => existingLabels.has(l)) || null;
+            if (!chosenDifficulty) {
+              for (const [legacy, mapped] of Object.entries(legacyDifficultyMap)) {
+                if (existingLabels.has(legacy)) {
+                  chosenDifficulty = mapped;
+                  break;
+                }
+              }
+            }
             let difficultySource = 'maintainer label';
             let matchedSignals = [];
 
             if (!chosenDifficulty) {
               const formDifficulty = extractFormField('Difficulty Level');
               if (formDifficulty && /^easy$/i.test(formDifficulty)) {
-                chosenDifficulty = 'difficulty: easy';
+                chosenDifficulty = 'Easy';
                 difficultySource = 'issue form selection';
               } else if (formDifficulty && /^medium$/i.test(formDifficulty)) {
-                chosenDifficulty = 'difficulty: medium';
+                chosenDifficulty = 'Medium';
                 difficultySource = 'issue form selection';
               } else if (formDifficulty && /^hard$/i.test(formDifficulty)) {
-                chosenDifficulty = 'difficulty: hard';
+                chosenDifficulty = 'Hard';
                 difficultySource = 'issue form selection';
               }
             }
@@ -59,7 +72,7 @@ jobs:
               difficultySource = 'auto-classification';
 
               if (existingLabels.has('good first issue') || existingLabels.has('documentation')) {
-                chosenDifficulty = 'difficulty: easy';
+                chosenDifficulty = 'Easy';
                 matchedSignals.push(
                   existingLabels.has('good first issue') ? 'label:good first issue' : 'label:documentation'
                 );
@@ -112,11 +125,11 @@ jobs:
                 }
 
                 if (score <= 0) {
-                  chosenDifficulty = 'difficulty: easy';
+                  chosenDifficulty = 'Easy';
                 } else if (score <= 3) {
-                  chosenDifficulty = 'difficulty: medium';
+                  chosenDifficulty = 'Medium';
                 } else {
-                  chosenDifficulty = 'difficulty: hard';
+                  chosenDifficulty = 'Hard';
                 }
               }
             }
@@ -126,8 +139,8 @@ jobs:
             const hasTrack = trackLabels.some((l) => existingLabels.has(l));
             const labelsToAdd = [];
 
-            if (!existingLabels.has('swoc')) {
-              labelsToAdd.push('swoc');
+            if (!existingLabels.has('SWoC27')) {
+              labelsToAdd.push('SWoC27');
             }
             if (!existingLabels.has(chosenDifficulty)) {
               labelsToAdd.push(chosenDifficulty);
@@ -175,9 +188,9 @@ jobs:
             // 3. Post or update a single triage summary comment
             const marker = '<!-- swoc-triage-bot -->';
             const difficultyBadgeMap = {
-              'difficulty: easy': '🟢 **Easy**',
-              'difficulty: medium': '🟡 **Medium**',
-              'difficulty: hard': '🔴 **Hard**',
+              'Easy': '🟢 **Easy**',
+              'Medium': '🟡 **Medium**',
+              'Hard': '🔴 **Hard**',
             };
             const diffDisplay = difficultyBadgeMap[chosenDifficulty] || chosenDifficulty;
             const tracksDisplay = detectedTracks.length > 0
@@ -189,11 +202,12 @@ jobs:
 
             const commentBody = [
               marker,
-              `### 🤖 SWOC Issue Triage`,
+              `### 🤖 SWoC27 Issue Triage`,
+              `- **Program:** \`SWoC27\``,
               `- **Difficulty Level:** ${diffDisplay} *(via ${difficultySource})*`,
               `- **Track:** ${tracksDisplay}${signalsLine}`,
               '',
-              `_Maintainers can override the difficulty anytime by swapping the \`difficulty:*\` label._`,
+              `_Maintainers can override the difficulty anytime by swapping the \`Easy\` / \`Medium\` / \`Hard\` label._`,
             ].join('\n');
 
             const comments = await github.paginate(github.rest.issues.listComments, {

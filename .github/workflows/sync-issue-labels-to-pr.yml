@@ -2,7 +2,9 @@ name: "Sync Issue Labels to PR"
 
 on:
   pull_request_target:
-    types: [ opened, edited, synchronize, reopened ]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
 
 permissions:
   pull-requests: write
@@ -12,15 +14,38 @@ jobs:
   sync-labels:
     runs-on: ubuntu-latest
     steps:
-      - name: Copy labels from linked issue(s) to PR
+      - name: Sync SWoC27 and issue labels to PR
         uses: actions/github-script@v7
         with:
           script: |
             const { owner, repo } = context.repo;
-            const pr = context.payload.pull_request;
-            if (!pr) return;
 
-            const text = `${pr.title || ""}\n${pr.body || ""}`;
+            let pr = context.payload.pull_request || null;
+            if (!pr && context.eventName === 'push') {
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner,
+                repo,
+                commit_sha: context.sha,
+              });
+              pr = prs.find((p) => p.base?.ref === 'main') || prs[0] || null;
+            }
+
+            if (!pr) {
+              core.info('No associated PR found.');
+              return;
+            }
+
+            const labelMap = {
+              'swoc': 'SWoC27',
+              'difficulty: easy': 'Easy',
+              'difficulty: medium': 'Medium',
+              'difficulty: hard': 'Hard',
+            };
+            const ignoreLabels = new Set(['stale', 'wontfix', 'duplicate', 'invalid']);
+            const existingLabels = new Set((pr.labels || []).map((l) => l.name));
+            const labelsToAdd = new Set();
+
+            const text = `${pr.title || ''}\n${pr.body || ''}`;
             const issueNumbers = new Set();
 
             for (const match of text.matchAll(/(?:^|[\s(\[])#(\d+)\b/g)) {
@@ -34,15 +59,6 @@ jobs:
               }
             }
 
-            if (issueNumbers.size === 0) {
-              core.info("No linked issue number found in PR title, body, or branch name.");
-              return;
-            }
-
-            const existingLabels = new Set((pr.labels || []).map((l) => l.name));
-            const labelsToAdd = new Set();
-            const ignoreLabels = new Set(["stale", "wontfix", "duplicate", "invalid"]);
-
             for (const num of issueNumbers) {
               if (num === pr.number) continue;
               try {
@@ -54,12 +70,28 @@ jobs:
                 if (issue.pull_request) continue;
 
                 for (const label of issue.labels || []) {
-                  if (!ignoreLabels.has(label.name) && !existingLabels.has(label.name)) {
-                    labelsToAdd.add(label.name);
+                  if (ignoreLabels.has(label.name)) continue;
+                  const normalized = labelMap[label.name] || label.name;
+                  if (!existingLabels.has(normalized)) {
+                    labelsToAdd.add(normalized);
                   }
                 }
               } catch (err) {
                 core.info(`Could not fetch #${num}: ${err.message}`);
+              }
+            }
+
+            // Ensure non-bot / feature/fix PRs carry SWoC27 if linked to an issue or from a contributor fork
+            const isForkPr = pr.head?.repo && pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name;
+            if ((issueNumbers.size > 0 || isForkPr) && !existingLabels.has('SWoC27')) {
+              labelsToAdd.add('SWoC27');
+            }
+
+            // Also normalize any legacy labels already on the PR
+            for (const existing of existingLabels) {
+              const normalized = labelMap[existing];
+              if (normalized && !existingLabels.has(normalized)) {
+                labelsToAdd.add(normalized);
               }
             }
 
@@ -70,5 +102,5 @@ jobs:
                 issue_number: pr.number,
                 labels: Array.from(labelsToAdd),
               });
-              core.info(`Added labels to PR #${pr.number}: ${Array.from(labelsToAdd).join(", ")}`);
+              core.info(`Added labels to PR #${pr.number}: ${Array.from(labelsToAdd).join(', ')}`);
             }

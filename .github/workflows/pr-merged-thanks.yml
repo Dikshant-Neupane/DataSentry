@@ -3,13 +3,17 @@ name: "SWOC PR Merged Thank You"
 on:
   pull_request_target:
     types: [closed]
+  push:
+    branches: [main]
 
 permissions:
   pull-requests: write
 
 jobs:
   thank-contributor:
-    if: github.event.pull_request.merged == true && github.event.pull_request.user.type != 'Bot'
+    if: |
+      (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true && github.event.pull_request.user.type != 'Bot') ||
+      (github.event_name == 'push')
     runs-on: ubuntu-latest
     steps:
       - name: Post thank-you and star reminder on merged PR
@@ -17,7 +21,33 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
-            const pr = context.payload.pull_request;
+            const marker = '<!-- swoc-merged-thanks -->';
+
+            let pr = context.payload.pull_request || null;
+            if (!pr && context.eventName === 'push') {
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner,
+                repo,
+                commit_sha: context.sha,
+              });
+              pr = prs.find((p) => p.merged_at && p.base?.ref === 'main') || null;
+            }
+
+            if (!pr || !pr.merged_at || pr.user?.type === 'Bot') {
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 50,
+            });
+            if (comments.some((c) => (c.body || '').includes(marker))) {
+              core.info(`Already posted thank-you comment on PR #${pr.number}.`);
+              return;
+            }
+
             const author = pr.user.login;
             const baseBranch = pr.base.ref;
 
@@ -26,7 +56,8 @@ jobs:
               repo,
               issue_number: pr.number,
               body: [
-                `🎉 Congratulations @${author}! Your pull request has been **merged** into \`${baseBranch}\`. Thank you for contributing to **DataSentry** during **SWOC**!`,
+                marker,
+                `🎉 Congratulations @${author}! Your pull request has been **merged** into \`${baseBranch}\`. Thank you for contributing to **DataSentry** during **SWoC27**!`,
                 '',
                 `⭐ **Dont Forget to Star My repo** if you enjoyed working on this project!`,
               ].join('\n'),
