@@ -243,9 +243,9 @@ class DataProfiler:
         sample_data = [
             {
                 column: _sanitize_sample_value(value)
-                for column, value in row.items()
+                for column, value in zip(self.df.columns, row)
             }
-            for _, row in self.df.head(10).iterrows()
+            for row in self.df.head(10).itertuples(index=False, name=None)
         ]
 
         return {

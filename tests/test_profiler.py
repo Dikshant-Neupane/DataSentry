@@ -152,3 +152,30 @@ def test_profiler_handles_mixed_and_all_infinite_values():
 
     assert report["sample_data"][0]["all_inf"] is None
     assert report["sample_data"][3]["mixed"] is None
+
+
+def test_sample_data_preserves_large_ids_in_mixed_numeric_rows():
+    ids = [2**53, 2**53 + 1] + list(range(9))
+    frame = pd.DataFrame(
+        {"record id": ids, "amount": [1.5, None] + [2.5] * 9},
+        index=[7] * len(ids),
+    )
+
+    sample = DataProfiler(frame).run_profile()["sample_data"]
+    rows = json.loads(json.dumps(sample, allow_nan=False))
+
+    assert [row["record id"] for row in rows] == ids[:10]
+    assert all(type(row["record id"]) is int for row in rows)
+    assert rows[0]["amount"] == 1.5
+    assert rows[1]["amount"] is None
+
+
+def test_sample_data_preserves_nullable_integer_ids():
+    frame = pd.DataFrame(
+        {"id": pd.array([2**53 + 1, None, 3], dtype="Int64"), "value": [1.5, 2.5, 3.5]}
+    )
+
+    sample = DataProfiler(frame).run_profile()["sample_data"]
+
+    assert [row["id"] for row in sample] == [2**53 + 1, None, 3]
+    json.dumps(sample, allow_nan=False)
