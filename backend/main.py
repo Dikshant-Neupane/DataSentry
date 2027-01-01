@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 import pandas as pd
 from jinja2 import Template
 
+from datasentry.core.drift import DriftDetector
 from datasentry.core.profiler import DataProfiler
 from datasentry.core.validator import DataValidator
 from datasentry.core.ml_anomaly import MLAnomalyDetector
@@ -139,6 +140,30 @@ async def detect_anomalies(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return result
+
+
+@app.post("/api/drift")
+def detect_drift(
+    reference_file: UploadFile,
+    current_file: UploadFile,
+    alpha: float = Form(0.05),
+):
+    """Compare shared numeric columns in two CSV files for distribution drift."""
+    reference = parse_csv_upload(reference_file.file.read())
+    current = parse_csv_upload(current_file.file.read())
+
+    try:
+        result = DriftDetector(reference, current, alpha=alpha).detect()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        return JSONResponse(content=result)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Drift statistics must be finite. Check both CSV files for infinite or out-of-range values.",
+        ) from exc
 
 
 @app.post("/api/report/html", response_class=HTMLResponse)
