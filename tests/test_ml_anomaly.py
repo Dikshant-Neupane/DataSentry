@@ -145,3 +145,91 @@ def test_anomaly_preserves_large_integer_id(sample_data):
         identifier = anomaly["data"]["id"]
         assert isinstance(identifier, int)
         assert identifier == sample_data["id"].iat[anomaly["row_index"]]
+
+
+def test_zscore_anomaly_detector(sample_data):
+    iso_result = MLAnomalyDetector(sample_data, contamination=0.1).detect_anomalies()
+    detector = MLAnomalyDetector(sample_data, algorithm="zscore")
+    result = detector.detect_anomalies()
+
+    assert set(result.keys()) == set(iso_result.keys())
+    assert result["algorithm"] == "ZScore"
+    assert result["evaluated_rows"] == len(sample_data)
+    assert result["features_used"] == ["age", "salary"]
+    assert [a["row_index"] for a in result["anomalies"]] == [20]
+    top = result["anomalies"][0]
+    assert top["suspected_primary_feature"] == "salary"
+    assert top["feature_z_score"] > 3.0
+    assert 0.0 <= top["anomaly_score"] <= 1.0
+
+
+def test_modified_zscore_anomaly_detector(sample_data):
+    iso_result = MLAnomalyDetector(sample_data, contamination=0.1).detect_anomalies()
+    detector = MLAnomalyDetector(sample_data, algorithm="modified_zscore")
+    result = detector.detect_anomalies()
+
+    assert set(result.keys()) == set(iso_result.keys())
+    assert result["algorithm"] == "ModifiedZScore"
+    assert result["evaluated_rows"] == len(sample_data)
+    assert result["features_used"] == ["age", "salary"]
+    assert [a["row_index"] for a in result["anomalies"]] == [20]
+    top = result["anomalies"][0]
+    assert top["suspected_primary_feature"] == "salary"
+    assert top["feature_z_score"] > 3.5
+    assert 0.0 <= top["anomaly_score"] <= 1.0
+
+
+def test_zscore_configurable_threshold():
+    # Mild outlier has |z| ~= 2.68: missed at default 3.0, caught at threshold=2.0
+    df = pd.DataFrame({"value": [10.0] * 8 + [25.0]})
+    strict = MLAnomalyDetector(df, algorithm="zscore").detect_anomalies()
+    sensitive = MLAnomalyDetector(
+        df, algorithm="zscore", threshold=2.0
+    ).detect_anomalies()
+
+    assert strict["total_anomalies"] == 0
+    assert [a["row_index"] for a in sensitive["anomalies"]] == [8]
+
+
+def test_zero_std_and_zero_mad_do_not_produce_nan():
+    constant_df = pd.DataFrame({"a": [5.0] * 6, "b": [10] * 6})
+    for alg in ("zscore", "modified_zscore"):
+        res = MLAnomalyDetector(constant_df, algorithm=alg).detect_anomalies()
+        assert res["total_anomalies"] == 0
+        assert res["anomalies"] == []
+
+    # Majority identical (>50% same) => MAD is 0, while row 8 is still an outlier
+    zero_mad_df = pd.DataFrame({
+        "const_col": [1.0] * 9,
+        "skewed": [10.0] * 8 + [1000.0],
+    })
+    mad_res = MLAnomalyDetector(
+        zero_mad_df, algorithm="modified_zscore"
+    ).detect_anomalies()
+    assert [a["row_index"] for a in mad_res["anomalies"]] == [8]
+    top = mad_res["anomalies"][0]
+    assert top["suspected_primary_feature"] == "skewed"
+    assert pd.notna(top["anomaly_score"])
+    assert pd.notna(top["feature_z_score"])
+
+
+def test_invalid_threshold(sample_data):
+    for bad in (0, -1.5, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="threshold"):
+            MLAnomalyDetector(
+                sample_data,
+                algorithm="zscore",
+                threshold=bad,
+            )
+
+
+def test_statistical_detectors_handle_nullable_integers():
+    df = pd.DataFrame({
+        "metric": pd.Series([10, 11, pd.NA, 10, 11, 10, 11, 500], dtype="Int64"),
+    })
+    for alg, expected_name in (("zscore", "ZScore"), ("modified_zscore", "ModifiedZScore")):
+        res = MLAnomalyDetector(
+            df, algorithm=alg, threshold=2.0
+        ).detect_anomalies()
+        assert res["algorithm"] == expected_name
+        assert [a["row_index"] for a in res["anomalies"]] == [7]
