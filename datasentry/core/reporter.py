@@ -160,4 +160,5 @@ def generate_json_report(data: Dict[str, Any], output_path: str) -> None:
         return value
 
     with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(json_safe(data), f, indent=2, allow_nan=False)
+        # Values such as dates have no JSON type, so they are written as text.
+        json.dump(json_safe(data), f, indent=2, allow_nan=False, default=str)

@@ -125,6 +125,7 @@ def profile(
 def validate(
     filepath: str = typer.Argument(..., help="Path to the CSV or Parquet file"),
     rules_file: Optional[str] = typer.Option(None, "--rules", "-r", help="Path to JSON validation rules file"),
+    output_json: Optional[str] = typer.Option(None, "--json", help="Save validation results to JSON"),
 ):
     """
     ✅ Execute deterministic data validation rules with pass/fail exit codes.
@@ -183,6 +184,10 @@ def validate(
 
     console.print(table)
 
+    if output_json:
+        generate_json_report(result, output_json)
+        console.print(f"\n[green]Saved JSON validation results to {output_json}[/green]")
+
     if not result["success"]:
         console.print(f"\n[bold red]Validation Failed:[/bold red] {result['failed_rules']} rule(s) failed.")
         raise typer.Exit(code=1)
@@ -211,6 +216,7 @@ def detect_anomalies(
         "-t",
         help="Z-score threshold for zscore (default 3.0) or modified_zscore (default 3.5)",
     ),
+    output_json: Optional[str] = typer.Option(None, "--json", help="Save anomaly report to JSON"),
 ):
     """
     🤖 Run unsupervised anomaly detection (Isolation Forest, LOF, Z-Score, or MAD).
@@ -276,6 +282,10 @@ def detect_anomalies(
 
     else:
         console.print("[green]No high-confidence anomalies detected.[/green]")
+
+    if output_json:
+        generate_json_report(result, output_json)
+        console.print(f"\n[green]Saved JSON anomaly report to {output_json}[/green]")
 
 
 @app.command()
