@@ -143,6 +143,27 @@ def test_api_anomalies_upload_lof():
     assert data["total_anomalies"] >= 1
 
 
+def test_api_anomalies_upload_zscore_and_modified_zscore():
+    csv = b"id,metric\n1,10\n2,11\n3,10\n4,11\n5,10\n6,11\n7,10\n8,500\n"
+    for alg, expected_name in (("zscore", "ZScore"), ("modified_zscore", "ModifiedZScore")):
+        response = client.post(
+            "/api/anomalies",
+            files={"file": ("stats.csv", csv, "text/csv")},
+            data={"algorithm": alg, "threshold": "2.0"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["algorithm"] == expected_name
+        assert [a["row_index"] for a in data["anomalies"]] == [7]
+
+    bad_resp = client.post(
+        "/api/anomalies",
+        files={"file": ("stats.csv", csv, "text/csv")},
+        data={"algorithm": "zscore", "threshold": "0"},
+    )
+    assert bad_resp.status_code == 422
+
+
 @pytest.fixture
 def drift_files():
     return {

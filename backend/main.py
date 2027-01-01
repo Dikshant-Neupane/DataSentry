@@ -122,10 +122,11 @@ async def detect_anomalies(
     file: UploadFile = File(...),
     contamination: float = Form(0.05),
     algorithm: str = Form("isolation_forest"),
+    threshold: Optional[float] = Form(None),
 ):
     """
     Upload a CSV file and detect multivariate tabular anomalies
-    using Isolation Forest or Local Outlier Factor (LOF).
+    using Isolation Forest, LOF, Z-Score, or Modified Z-Score (MAD).
     """
     content = await file.read()
     df = parse_csv_upload(content)
@@ -135,6 +136,7 @@ async def detect_anomalies(
             df,
             contamination=contamination,
             algorithm=algorithm,
+            threshold=threshold,
         )
         result = detector.detect_anomalies()
     except ValueError as exc:

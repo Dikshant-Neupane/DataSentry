@@ -203,11 +203,17 @@ def detect_anomalies(
         "isolation_forest",
         "--algorithm",
         "-a",
-        help="Algorithm: isolation_forest or lof",
+        help="Algorithm: isolation_forest, lof, zscore, or modified_zscore",
+    ),
+    threshold: Optional[float] = typer.Option(
+        None,
+        "--threshold",
+        "-t",
+        help="Z-score threshold for zscore (default 3.0) or modified_zscore (default 3.5)",
     ),
 ):
     """
-    🤖 Run unsupervised ML anomaly detection using Isolation Forest or LOF.
+    🤖 Run unsupervised anomaly detection (Isolation Forest, LOF, Z-Score, or MAD).
     """
     path = Path(filepath)
 
@@ -216,7 +222,7 @@ def detect_anomalies(
         raise typer.Exit(code=1)
 
     with console.status(
-        f"[bold magenta]Training {algorithm} and scoring rows...[/bold magenta]"
+        f"[bold magenta]Running {algorithm} anomaly detection...[/bold magenta]"
     ):
         df = load_profiler(filepath).df
 
@@ -225,6 +231,7 @@ def detect_anomalies(
                 df,
                 contamination=contamination,
                 algorithm=algorithm,
+                threshold=threshold,
             )
             result = detector.detect_anomalies()
         except ValueError as exc:
@@ -277,6 +284,11 @@ def drift(
     current_file: str = typer.Argument(..., help="Path to the current CSV or Parquet file"),
     alpha: float = typer.Option(0.05, "--alpha", "-a", help="Significance level for the drift tests"),
     output_json: Optional[str] = typer.Option(None, "--json", help="Save drift output to JSON"),
+    fail_on_drift: bool = typer.Option(
+        False,
+        "--fail-on-drift",
+        help="Exit with a non-zero code if data drift is detected",
+    ),
 ):
     """
     📉 Detect data drift between a reference and a current dataset (KS and chi-square tests).
@@ -336,7 +348,8 @@ def drift(
     if output_json:
         generate_json_report(result, output_json)
         console.print(f"\n[green]Saved JSON drift report to {output_json}[/green]")
-
+    if fail_on_drift and summary["drifted_columns"] > 0:
+        raise typer.Exit(code=1)
 
 @app.command()
 def report(
