@@ -160,7 +160,9 @@ class MLAnomalyDetector:
             }
 
         # Impute missing values with column median for training/scoring
-        imputed_df = self.df[numeric_cols].copy()
+        # Treat infinite values as missing: one inf breaks the mean, the
+        # standard deviation and scikit-learn's input checks.
+        imputed_df = self.df[numeric_cols].replace([np.inf, -np.inf], np.nan)
 
         for col in numeric_cols:
             # Nullable integer columns cannot hold a fractional median.
@@ -256,7 +258,10 @@ class MLAnomalyDetector:
             # Read each scalar from its column to avoid coercing integer IDs to floats.
             for pos, column in enumerate(self.df.columns):
                 value = self.df.iat[idx, pos]
-                if pd.isna(value):
+                if pd.isna(value) or (
+                    isinstance(value, (float, np.floating)) and np.isinf(value)
+                ):
+                    # JSON has no infinity, so return it as null.
                     row_data[column] = None
                 elif hasattr(value, "item"):
                     row_data[column] = value.item()
