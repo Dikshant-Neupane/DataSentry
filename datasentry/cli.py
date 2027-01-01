@@ -277,6 +277,11 @@ def drift(
     current_file: str = typer.Argument(..., help="Path to the current CSV or Parquet file"),
     alpha: float = typer.Option(0.05, "--alpha", "-a", help="Significance level for the KS test"),
     output_json: Optional[str] = typer.Option(None, "--json", help="Save drift output to JSON"),
+    fail_on_drift: bool = typer.Option(
+        False,
+        "--fail-on-drift",
+        help="Exit with a non-zero code if data drift is detected",
+    ),
 ):
     """
     📉 Detect data drift between a reference and a current dataset (KS test).
@@ -330,7 +335,8 @@ def drift(
     if output_json:
         generate_json_report(result, output_json)
         console.print(f"\n[green]Saved JSON drift report to {output_json}[/green]")
-
+    if fail_on_drift and summary["drifted_columns"] > 0:
+        raise typer.Exit(code=1)
 
 @app.command()
 def report(
