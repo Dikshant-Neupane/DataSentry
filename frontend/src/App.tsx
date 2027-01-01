@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ShieldCheck,
   Upload,
@@ -12,8 +12,11 @@ import {
   Database,
   ArrowUpRight,
   Search,
-  Download
+  Download,
+  Loader2,
+  Play
 } from 'lucide-react';
+import { postForm, type Anomaly, type AnomalyReport, type RuleResult } from './api';
 
 interface QualityScore {
   score: number;
@@ -37,12 +40,71 @@ interface ColumnMeta {
   mean?: number;
 }
 
+const ALGORITHMS = {
+  isolation_forest: 'Isolation Forest',
+  lof: 'Local Outlier Factor',
+};
+
+const SAMPLE_RULES = JSON.stringify(
+  [
+    { id: 'R1', type: 'required_columns', columns: ['id', 'name', 'email'], description: 'Required columns check (id, name, email)' },
+    { id: 'R2', type: 'regex', column: 'email', pattern: '^[\\w.-]+@[\\w.-]+\\.\\w+$', description: 'Email valid syntax regex check' },
+    { id: 'R3', type: 'range', column: 'age', min: 0, max: 120, description: 'Age must be >= 0 and <= 120' },
+  ],
+  null,
+  2
+);
+
+const inputClass =
+  'px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/70 text-xs text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50';
+
+function RunButton({ label, running, disabled, onClick }: {
+  label: string;
+  running: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled || running}
+      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed"
+    >
+      {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+      <span>{running ? 'Running...' : label}</span>
+    </button>
+  );
+}
+
+function ErrorMessage({ message }: { message: string }) {
+  return (
+    <div role="alert" className="px-4 py-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
+      <AlertTriangle className="h-4 w-4 shrink-0" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<'profiler' | 'ml' | 'rules' | 'preview'>('profiler');
   const [isUploading, setIsUploading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [semanticFilter, setSemanticFilter] = useState('all');
 
+  // null while the built-in sample data is on screen
+  const [file, setFile] = useState<File | null>(null);
+  const currentFile = useRef<File | null>(null);
+  const [uploadError, setUploadError] = useState('');
+
+  const [algorithm, setAlgorithm] = useState<keyof typeof ALGORITHMS>('isolation_forest');
+  const [contamination, setContamination] = useState('0.05');
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [anomalyError, setAnomalyError] = useState('');
+
+  const [rulesJson, setRulesJson] = useState(SAMPLE_RULES);
+  const [isValidating, setIsValidating] = useState(false);
+  const [rulesError, setRulesError] = useState('');
 
   // Demo profile data (populated by backend or default)
   const [profileData, setProfileData] = useState({
@@ -73,50 +135,87 @@ export default function App() {
       { type: 'validity', severity: 'high', message: "Column 'age' contains negative values (e.g., -5). Apply lower boundary filter." },
       { type: 'imputation', severity: 'low', message: "Column 'salary' has 1 missing value. Recommend median imputation ($75,000)." },
     ],
+    anomaly_algorithm: 'IsolationForest',
+    // null means "not run yet" for an uploaded file
     anomalies: [
       { row_index: 19, anomaly_score: 0.982, suspected_primary_feature: 'salary', feature_z_score: 4.8, data: { name: 'Suspicious Bot', age: 18, salary: 1200000, country: 'Nowhere' } },
       { row_index: 6, anomaly_score: 0.894, suspected_primary_feature: 'salary', feature_z_score: 3.9, data: { name: 'George Clark', age: 19, salary: 950000, country: 'UK' } },
       { row_index: 7, anomaly_score: 0.741, suspected_primary_feature: 'age', feature_z_score: -3.2, data: { name: 'Hannah Abbott', age: -5, salary: 54000, country: 'UK' } },
-    ],
+    ] as Anomaly[] | null,
     rules: [
-      { id: 'R1', description: "Required columns check (id, name, email)", passed: true, violations: 0 },
-      { id: 'R2', description: "Email valid syntax regex check", passed: false, violations: 2 },
-      { id: 'R3', description: "Age must be >= 0 and <= 120", passed: false, violations: 1 },
-      { id: 'R4', description: "Country must be in [USA, UK, Canada]", passed: false, violations: 1 },
-      { id: 'R5', description: "Primary Key 'id' not null constraint", passed: true, violations: 0 },
-    ]
+      { id: 'R1', description: "Required columns check (id, name, email)", passed: true, violations_count: 0, error_message: null },
+      { id: 'R2', description: "Email valid syntax regex check", passed: false, violations_count: 2, error_message: null },
+      { id: 'R3', description: "Age must be >= 0 and <= 120", passed: false, violations_count: 1, error_message: null },
+      { id: 'R4', description: "Country must be in [USA, UK, Canada]", passed: false, violations_count: 1, error_message: null },
+      { id: 'R5', description: "Primary Key 'id' not null constraint", passed: true, violations_count: 0, error_message: null },
+    ] as RuleResult[] | null,
   });
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selected = e.target.files?.[0];
+    // Lets the same file be picked again after it has been edited
+    e.target.value = '';
+    if (!selected) return;
 
     setIsUploading(true);
-    const formData = new FormData();
-    formData.append('file', file);
-
+    setUploadError('');
     try {
-      const res = await fetch('/api/profile', {
-        method: 'POST',
-        body: formData,
+      const data = await postForm<any>('/api/profile', { file: selected });
+      currentFile.current = selected;
+      setFile(selected);
+      setAnomalyError('');
+      setRulesError('');
+      setProfileData({
+        fileName: selected.name,
+        summary: data.summary,
+        quality_score: data.quality_score,
+        columns: data.columns,
+        cleaning_suggestions: data.cleaning_suggestions || [],
+        anomaly_algorithm: '',
+        anomalies: null,
+        rules: null,
       });
-      if (res.ok) {
-        const data = await res.json();
-        setProfileData(prev => ({
-          ...prev,
-          fileName: file.name,
-          summary: data.summary,
-          quality_score: data.quality_score,
-          columns: data.columns,
-          cleaning_suggestions: data.cleaning_suggestions || [],
-        }));
-      }
     } catch (err) {
-      console.error('Failed to upload to backend, running in offline demo mode:', err);
+      setUploadError((err as Error).message);
     } finally {
       setIsUploading(false);
     }
   };
+
+  const runAnomalyDetection = async () => {
+    if (!file) return;
+    setIsDetecting(true);
+    setAnomalyError('');
+    try {
+      const report = await postForm<AnomalyReport>('/api/anomalies', { file, algorithm, contamination });
+      // Another file may have been uploaded while this was running
+      if (currentFile.current !== file) return;
+      if (report.error) throw new Error(report.error);
+      setProfileData(prev => ({ ...prev, anomalies: report.anomalies, anomaly_algorithm: report.algorithm }));
+    } catch (err) {
+      if (currentFile.current === file) setAnomalyError((err as Error).message);
+    } finally {
+      setIsDetecting(false);
+    }
+  };
+
+  const runValidation = async () => {
+    if (!file) return;
+    setIsValidating(true);
+    setRulesError('');
+    try {
+      const report = await postForm<{ results: RuleResult[] }>('/api/validate', { file, rules_json: rulesJson });
+      if (currentFile.current !== file) return;
+      setProfileData(prev => ({ ...prev, rules: report.results }));
+    } catch (err) {
+      if (currentFile.current === file) setRulesError((err as Error).message);
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  const contaminationValue = Number(contamination);
+  const contaminationIsValid = contaminationValue > 0 && contaminationValue <= 0.5;
 
   const getScoreColor = (score: number) => {
     if (score >= 90) return 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10';
@@ -195,6 +294,10 @@ export default function App() {
       {/* Main Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
 
+        {uploadError && (
+          <ErrorMessage message={`Upload failed. ${uploadError} Still showing ${file ? profileData.fileName : 'the sample data'}.`} />
+        )}
+
         {/* Dataset Header Card */}
         <div className="bg-[#0f172a]/70 border border-slate-800/80 rounded-2xl p-6 backdrop-blur flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
           <div className="space-y-1">
@@ -204,6 +307,11 @@ export default function App() {
               <span className="text-sm font-mono text-sky-300 bg-sky-950/60 px-2 py-0.5 rounded border border-sky-800/50">
                 {profileData.fileName}
               </span>
+              {!file && (
+                <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                  Sample data
+                </span>
+              )}
             </div>
             <h2 className="text-2xl font-bold tracking-tight text-white">Quality Inspection Overview</h2>
             <p className="text-xs text-slate-400">
@@ -247,8 +355,10 @@ export default function App() {
           </div>
           <div className="bg-[#0f172a]/60 border border-slate-800/60 rounded-xl p-4">
             <span className="text-xs text-slate-400 font-medium uppercase tracking-wider">ML Anomalies</span>
-            <p className="text-2xl font-bold text-indigo-400 mt-1">{profileData.anomalies.length}</p>
-            <span className="text-[11px] text-slate-500">Isolation Forest flags</span>
+            <p className="text-2xl font-bold text-indigo-400 mt-1">{profileData.anomalies?.length ?? '-'}</p>
+            <span className="text-[11px] text-slate-500">
+              {profileData.anomalies ? `${profileData.anomaly_algorithm} flags` : 'Not run yet'}
+            </span>
           </div>
         </div>
 
@@ -415,20 +525,57 @@ export default function App() {
         {activeTab === 'ml' && (
           <div className="space-y-6">
             <div className="bg-[#0f172a]/70 border border-slate-800/80 rounded-xl p-6">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
                 <div>
                   <h3 className="font-semibold text-sm text-slate-200 flex items-center gap-2">
                     <Cpu className="h-4 w-4 text-indigo-400" />
-                    Unsupervised Isolation Forest Engine
+                    Unsupervised Anomaly Detection
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
                     Detects multivariate tabular outliers and anomalous patterns without requiring pre-labeled training data.
                   </p>
                 </div>
-                <span className="px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/30 text-xs font-semibold">
-                  Contamination: 5%
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={algorithm}
+                    onChange={(e) => setAlgorithm(e.target.value as keyof typeof ALGORITHMS)}
+                    disabled={!file}
+                    aria-label="Algorithm"
+                    className={inputClass}
+                  >
+                    {Object.entries(ALGORITHMS).map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
+                  <label className="flex items-center gap-1.5 text-xs text-slate-400">
+                    Contamination
+                    <input
+                      type="number"
+                      min="0.01"
+                      max="0.5"
+                      step="0.01"
+                      value={contamination}
+                      onChange={(e) => setContamination(e.target.value)}
+                      disabled={!file}
+                      className={`${inputClass} w-20`}
+                    />
+                  </label>
+                  <RunButton
+                    label="Detect anomalies"
+                    running={isDetecting}
+                    disabled={!file || !contaminationIsValid}
+                    onClick={runAnomalyDetection}
+                  />
+                </div>
               </div>
+
+              {!file && (
+                <p className="text-xs text-slate-500 mb-4">These are sample results. Upload a CSV to run detection on your own data.</p>
+              )}
+              {!contaminationIsValid && (
+                <p className="text-xs text-amber-300 mb-4">Contamination must be above 0 and at most 0.5.</p>
+              )}
+              {anomalyError && <div className="mb-4"><ErrorMessage message={anomalyError} /></div>}
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -441,7 +588,14 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/40 text-slate-300">
-                    {profileData.anomalies.map((anom) => (
+                    {!profileData.anomalies?.length && (
+                      <tr>
+                        <td colSpan={4} className="px-6 py-8 text-center text-slate-500">
+                          {profileData.anomalies ? 'No anomalies found.' : 'Detection has not been run on this file yet.'}
+                        </td>
+                      </tr>
+                    )}
+                    {profileData.anomalies?.map((anom) => (
                       <tr key={anom.row_index} className="hover:bg-slate-800/30 transition">
                         <td className="px-6 py-3.5 font-mono text-slate-400">Row #{anom.row_index}</td>
                         <td className="px-6 py-3.5">
@@ -470,11 +624,38 @@ export default function App() {
           <div className="bg-[#0f172a]/70 border border-slate-800/80 rounded-xl overflow-hidden shadow-lg">
             <div className="px-6 py-4 border-b border-slate-800/60 flex items-center justify-between">
               <h3 className="font-semibold text-sm text-slate-200">Configured Quality Rules</h3>
-              <span className="text-xs text-slate-400">Automated Pipeline Gates</span>
+              <RunButton
+                label="Run validation"
+                running={isValidating}
+                disabled={!file || !rulesJson.trim()}
+                onClick={runValidation}
+              />
+            </div>
+            <div className="px-6 py-4 border-b border-slate-800/60 space-y-3">
+              <label htmlFor="rules-json" className="block text-xs text-slate-400">
+                {file
+                  ? `Rules as a JSON array. Columns in this file: ${Object.keys(profileData.columns).join(', ')}`
+                  : 'These are sample results. Upload a CSV to run your own rules.'}
+              </label>
+              <textarea
+                id="rules-json"
+                value={rulesJson}
+                onChange={(e) => setRulesJson(e.target.value)}
+                disabled={!file}
+                rows={10}
+                spellCheck={false}
+                className={`${inputClass} w-full font-mono`}
+              />
+              {rulesError && <ErrorMessage message={rulesError} />}
             </div>
             <div className="divide-y divide-slate-800/40 text-xs">
-              {profileData.rules.map((rule) => (
-                <div key={rule.id} className="px-6 py-4 flex items-center justify-between hover:bg-slate-800/30 transition">
+              {!profileData.rules?.length && (
+                <p className="px-6 py-8 text-center text-slate-500">
+                  {profileData.rules ? 'There were no rules to check.' : 'Validation has not been run on this file yet.'}
+                </p>
+              )}
+              {profileData.rules?.map((rule, idx) => (
+                <div key={idx} className="px-6 py-4 flex items-center justify-between hover:bg-slate-800/30 transition">
                   <div className="flex items-center gap-3">
                     {rule.passed ? (
                       <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
@@ -484,6 +665,7 @@ export default function App() {
                     <div>
                       <span className="font-semibold text-slate-200">{rule.description}</span>
                       <p className="text-[11px] text-slate-500 font-mono mt-0.5">Rule ID: {rule.id}</p>
+                      {rule.error_message && <p className="text-[11px] text-rose-300 mt-0.5">{rule.error_message}</p>}
                     </div>
                   </div>
                   <div>
@@ -493,7 +675,10 @@ export default function App() {
                       </span>
                     ) : (
                       <span className="px-2.5 py-1 rounded bg-rose-500/10 text-rose-400 font-semibold border border-rose-500/20">
-                        {rule.violations} VIOLATION{rule.violations > 1 ? 'S' : ''}
+                        {/* A missing column or bad pattern fails without counting violations */}
+                        {rule.violations_count > 0
+                          ? `${rule.violations_count} VIOLATION${rule.violations_count > 1 ? 'S' : ''}`
+                          : 'FAILED'}
                       </span>
                     )}
                   </div>
