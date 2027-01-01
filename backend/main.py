@@ -1,5 +1,6 @@
 import io
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,11 +39,31 @@ def health_check():
     }
 
 
+def parse_upload(file_bytes: bytes, filename: Optional[str]) -> pd.DataFrame:
+    """Parse a CSV or Parquet upload into a DataFrame."""
+    extension = Path(filename).suffix.lower() if filename else ""
+    if extension == ".csv":
+        try:
+            return pd.read_csv(io.BytesIO(file_bytes))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse CSV file: {str(e)}")
+    if extension in {".parquet", ".pq"}:
+        try:
+            return pd.read_parquet(io.BytesIO(file_bytes))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse Parquet file: {str(e)}")
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            f"Unsupported file format '{extension or 'none'}'. "
+            "Please upload a CSV or Parquet file (.csv, .parquet, .pq)."
+        ),
+    )
+
+
 def parse_csv_upload(file_bytes: bytes) -> pd.DataFrame:
-    try:
-        return pd.read_csv(io.BytesIO(file_bytes))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to parse CSV file: {str(e)}")
+    """Backward-compatible wrapper for CSV uploads."""
+    return parse_upload(file_bytes, "upload.csv")
 
 
 def validate_rules_structure(rules: Any) -> None:
@@ -74,10 +95,10 @@ def validate_rules_structure(rules: Any) -> None:
 @app.post("/api/profile")
 async def profile_dataset(file: UploadFile = File(...)):
     """
-    Upload a CSV file and receive complete statistical and semantic profiling.
+    Upload a CSV or Parquet file and receive complete statistical and semantic profiling.
     """
     content = await file.read()
-    df = parse_csv_upload(content)
+    df = parse_upload(content, file.filename)
     profiler = DataProfiler(df)
     report = profiler.run_profile()
     return report
@@ -89,10 +110,10 @@ async def validate_dataset(
     rules_json: Optional[str] = Form(None),
 ):
     """
-    Upload a CSV file and execute deterministic validation rules.
+    Upload a CSV or Parquet file and execute deterministic validation rules.
     """
     content = await file.read()
-    df = parse_csv_upload(content)
+    df = parse_upload(content, file.filename)
 
     rules = []
     if rules_json:
@@ -125,11 +146,11 @@ async def detect_anomalies(
     threshold: Optional[float] = Form(None),
 ):
     """
-    Upload a CSV file and detect multivariate tabular anomalies
+    Upload a CSV or Parquet file and detect multivariate tabular anomalies
     using Isolation Forest, LOF, Z-Score, or Modified Z-Score (MAD).
     """
     content = await file.read()
-    df = parse_csv_upload(content)
+    df = parse_upload(content, file.filename)
 
     try:
         detector = MLAnomalyDetector(
@@ -150,9 +171,9 @@ def detect_drift(
     current_file: UploadFile,
     alpha: float = Form(0.05),
 ):
-    """Compare shared numeric and categorical columns in two CSV files for distribution drift."""
-    reference = parse_csv_upload(reference_file.file.read())
-    current = parse_csv_upload(current_file.file.read())
+    """Compare shared numeric and categorical columns in two CSV or Parquet files for distribution drift."""
+    reference = parse_upload(reference_file.file.read(), reference_file.filename)
+    current = parse_upload(current_file.file.read(), current_file.filename)
 
     try:
         result = DriftDetector(reference, current, alpha=alpha).detect()
@@ -164,17 +185,17 @@ def detect_drift(
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
-            detail="Drift statistics must be finite. Check both CSV files for infinite or out-of-range values.",
+            detail="Drift statistics must be finite. Check both uploaded files for infinite or out-of-range values.",
         ) from exc
 
 
 @app.post("/api/report/html", response_class=HTMLResponse)
 async def generate_html(file: UploadFile = File(...)):
     """
-    Upload a CSV file and receive an interactive standalone HTML report.
+    Upload a CSV or Parquet file and receive an interactive standalone HTML report.
     """
     content = await file.read()
-    df = parse_csv_upload(content)
+    df = parse_upload(content, file.filename)
     profiler = DataProfiler(df)
     profile_data = profiler.run_profile()
     template = Template(HTML_TEMPLATE, autoescape=True)
