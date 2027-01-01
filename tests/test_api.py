@@ -1,5 +1,7 @@
+import io
 import json
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from backend.main import app
@@ -213,12 +215,26 @@ def test_api_drift_rejects_invalid_alpha(drift_files, alpha):
 
 
 @pytest.mark.parametrize("field", ["reference_file", "current_file"])
-def test_api_drift_rejects_empty_csv(drift_files, field):
+def test_api_drift_rejects_malformed_csv(drift_files, field):
     drift_files[field] = ("empty.csv", b"", "text/csv")
     response = client.post("/api/drift", files=drift_files)
 
     assert response.status_code == 400
     assert "Failed to parse CSV" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("field", ["reference_file", "current_file"])
+def test_api_drift_rejects_malformed_parquet(drift_parquet_files, field):
+    reference, current = drift_parquet_files
+    files = {
+        "reference_file": ("reference.parquet", reference, "application/octet-stream"),
+        "current_file": ("current.pq", current, "application/octet-stream"),
+    }
+    files[field] = ("broken.parquet", b"this is not a parquet file", "application/octet-stream")
+    response = client.post("/api/drift", files=files)
+
+    assert response.status_code == 400
+    assert "Failed to parse Parquet" in response.json()["detail"]
 
 
 def test_api_drift_rejects_nonfinite_result(drift_files):
@@ -275,3 +291,240 @@ def test_api_profile_and_report_handle_infinite_values():
     assert report_response.status_code == 200
     assert "mixed" in report_response.text
     assert "all_inf" in report_response.text
+
+
+def _to_parquet_bytes(df):
+    buffer = io.BytesIO()
+    df.to_parquet(buffer, index=False)
+    return buffer.getvalue()
+
+
+@pytest.fixture(scope="module")
+def sample_parquet_bytes():
+    return _to_parquet_bytes(pd.read_csv("data/sample.csv"))
+
+
+@pytest.fixture(scope="module")
+def stats_parquet_bytes():
+    df = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5, 6, 7, 8],
+            "metric": [10, 11, 10, 11, 10, 11, 10, 500],
+        }
+    )
+    return _to_parquet_bytes(df)
+
+
+@pytest.fixture(scope="module")
+def age_parquet_bytes():
+    return _to_parquet_bytes(pd.DataFrame({"age": [25, 30, 150]}))
+
+
+@pytest.fixture(scope="module")
+def drift_parquet_files():
+    reference = _to_parquet_bytes(pd.DataFrame({"price": [1, 2, 3, 4]}))
+    current = _to_parquet_bytes(pd.DataFrame({"price": [5, 6, 7, 8]}))
+    return reference, current
+
+
+@pytest.mark.parametrize("filename", ["sample.parquet", "sample.pq", "sample.PARQUET"])
+def test_api_profile_upload_parquet(sample_parquet_bytes, filename):
+    response = client.post(
+        "/api/profile",
+        files={"file": (filename, sample_parquet_bytes, "application/octet-stream")},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["summary"]["row_count"] == 20
+    assert "quality_score" in data
+    assert "columns" in data
+
+
+def test_api_profile_parquet_matches_csv(sample_parquet_bytes):
+    with open("data/sample.csv", "rb") as f:
+        csv_content = f.read()
+    csv_response = client.post(
+        "/api/profile",
+        files={"file": ("sample.csv", csv_content, "text/csv")},
+    )
+    parquet_response = client.post(
+        "/api/profile",
+        files={"file": ("sample.parquet", sample_parquet_bytes, "application/octet-stream")},
+    )
+
+    assert csv_response.status_code == 200
+    assert parquet_response.status_code == 200
+    csv_data = csv_response.json()
+    parquet_data = parquet_response.json()
+    assert parquet_data["summary"] == csv_data["summary"]
+    assert parquet_data["quality_score"] == csv_data["quality_score"]
+    assert list(parquet_data["columns"]) == list(csv_data["columns"])
+
+
+def test_api_validate_parquet(age_parquet_bytes):
+    rules = [{"type": "range", "column": "age", "min": 0, "max": 120}]
+    response = client.post(
+        "/api/validate",
+        files={"file": ("age.parquet", age_parquet_bytes, "application/octet-stream")},
+        data={"rules_json": json.dumps(rules)},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["total_rules"] == 1
+    assert result["failed_rules"] == 1
+    assert result["results"][0]["sample_violating_values"] == [150]
+
+
+def test_api_anomalies_upload_parquet(sample_parquet_bytes):
+    response = client.post(
+        "/api/anomalies",
+        files={"file": ("sample.pq", sample_parquet_bytes, "application/octet-stream")},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["algorithm"] == "IsolationForest"
+    assert data["total_anomalies"] >= 1
+
+
+def test_api_anomalies_upload_parquet_zscore(stats_parquet_bytes):
+    response = client.post(
+        "/api/anomalies",
+        files={"file": ("stats.parquet", stats_parquet_bytes, "application/octet-stream")},
+        data={"algorithm": "zscore", "threshold": "2.0"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["algorithm"] == "ZScore"
+    assert [a["row_index"] for a in data["anomalies"]] == [7]
+
+
+def test_api_drift_upload_parquet(drift_parquet_files):
+    reference, current = drift_parquet_files
+    response = client.post(
+        "/api/drift",
+        files={
+            "reference_file": ("reference.parquet", reference, "application/octet-stream"),
+            "current_file": ("current.pq", current, "application/octet-stream"),
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["columns"]["price"]["reference_mean"] == 2.5
+    assert result["columns"]["price"]["current_mean"] == 6.5
+    assert result["summary"]["drift_detected"] is True
+
+
+def test_api_drift_mixed_csv_and_parquet(drift_parquet_files):
+    reference, _ = drift_parquet_files
+    response = client.post(
+        "/api/drift",
+        files={
+            "reference_file": ("reference.parquet", reference, "application/octet-stream"),
+            "current_file": ("current.csv", b"price\n5\n6\n7\n8\n", "text/csv"),
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["columns"]["price"]["reference_mean"] == 2.5
+    assert result["columns"]["price"]["current_mean"] == 6.5
+    assert result["summary"]["drift_detected"] is True
+
+
+def test_api_report_html_parquet(sample_parquet_bytes):
+    response = client.post(
+        "/api/report/html",
+        files={"file": ("sample.parquet", sample_parquet_bytes, "application/octet-stream")},
+    )
+
+    assert response.status_code == 200
+    assert "DataSentry Quality Report" in response.text
+    assert "Total Rows" in response.text
+
+
+@pytest.mark.parametrize(
+    "endpoint, fields",
+    [
+        ("/api/profile", {"file": "file"}),
+        ("/api/validate", {"file": "file"}),
+        ("/api/anomalies", {"file": "file"}),
+        ("/api/report/html", {"file": "file"}),
+        ("/api/drift", {"reference_file": "reference_file", "current_file": "current_file"}),
+    ],
+)
+def test_api_rejects_unsupported_extension(endpoint, fields):
+    files = {
+        field: (f"{name}.txt", b"a\n1\n2\n", "text/plain")
+        for name, field in fields.items()
+    }
+    response = client.post(endpoint, files=files)
+
+    assert response.status_code == 400
+    assert "Unsupported file format" in response.json()["detail"]
+
+
+def test_api_profile_rejects_missing_extension():
+    response = client.post(
+        "/api/profile",
+        files={"file": ("sample", b"a\n1\n2\n", "application/octet-stream")},
+    )
+
+    assert response.status_code == 400
+    assert "Unsupported file format" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("field", ["reference_file", "current_file"])
+def test_api_drift_rejects_unsupported_extension(drift_files, field):
+    drift_files[field] = ("bad.txt", b"price\n1\n2\n", "text/plain")
+    response = client.post("/api/drift", files=drift_files)
+
+    assert response.status_code == 400
+    assert "Unsupported file format" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "endpoint, fields",
+    [
+        ("/api/profile", {"file": "file"}),
+        ("/api/validate", {"file": "file"}),
+        ("/api/anomalies", {"file": "file"}),
+        ("/api/report/html", {"file": "file"}),
+        ("/api/drift", {"reference_file": "reference_file", "current_file": "current_file"}),
+    ],
+)
+@pytest.mark.parametrize("filename", ["broken.parquet", "broken.pq"])
+def test_api_rejects_malformed_parquet(endpoint, fields, filename):
+    files = {
+        field: (filename, b"this is not a parquet file", "application/octet-stream")
+        for name, field in fields.items()
+    }
+    response = client.post(endpoint, files=files)
+
+    assert response.status_code == 400
+    assert "Failed to parse Parquet" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "endpoint, fields",
+    [
+        ("/api/profile", {"file": "file"}),
+        ("/api/validate", {"file": "file"}),
+        ("/api/anomalies", {"file": "file"}),
+        ("/api/report/html", {"file": "file"}),
+        ("/api/drift", {"reference_file": "reference_file", "current_file": "current_file"}),
+    ],
+)
+def test_api_rejects_malformed_csv(endpoint, fields):
+    files = {
+        field: (f"{name}.csv", b"", "text/csv")
+        for name, field in fields.items()
+    }
+    response = client.post(endpoint, files=files)
+
+    assert response.status_code == 400
+    assert "Failed to parse CSV" in response.json()["detail"]
