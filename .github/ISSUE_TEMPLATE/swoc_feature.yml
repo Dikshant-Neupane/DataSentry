@@ -1,7 +1,7 @@
 name: "SWOC Feature / Enhancement"
 description: "Propose a new feature, algorithm, endpoint, CLI command, or UI improvement for SWOC"
 title: "[Feat]: "
-labels: ["enhancement", "swoc"]
+labels: ["enhancement", "SWoC27"]
 body:
   - type: markdown
     attributes:

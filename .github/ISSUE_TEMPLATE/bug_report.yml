@@ -1,7 +1,7 @@
 name: "SWOC Bug Report"
 description: "Report a bug or unexpected behavior in DataSentry"
 title: "[Bug]: "
-labels: ["bug", "swoc"]
+labels: ["bug", "SWoC27"]
 body:
   - type: markdown
     attributes:
