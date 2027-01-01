@@ -52,14 +52,44 @@ def _group_rare_categories(counts: pd.DataFrame) -> pd.DataFrame:
     return groups
 
 
+def _missingness(ref: pd.Series, cur: pd.Series, alpha: float) -> Dict[str, Any]:
+    """Compare missing-value rates with a two-proportion chi-square test."""
+    ref_missing = int(ref.isna().sum())
+    cur_missing = int(cur.isna().sum())
+    table = [
+        [ref_missing, len(ref) - ref_missing],
+        [cur_missing, len(cur) - cur_missing],
+    ]
+    # Degenerate tables (nothing missing, or everything missing, on both
+    # sides) have identical rates, so there is nothing to test.
+    if ref_missing + cur_missing == 0 or table[0][1] + table[1][1] == 0:
+        statistic, p_value = 0.0, 1.0
+    else:
+        result = chi2_contingency(table, correction=False)
+        statistic = float(result.statistic)
+        p_value = float(result.pvalue)
+    return {
+        "reference_missing_count": ref_missing,
+        "current_missing_count": cur_missing,
+        "reference_missing_rate": round(ref_missing / len(ref), 6),
+        "current_missing_rate": round(cur_missing / len(cur), 6),
+        "chi2_statistic": round(statistic, 6),
+        "p_value": round(p_value, 6),
+        "drift": bool(p_value < alpha),
+    }
+
+
 class DriftDetector:
     """Compare a reference dataset against a current dataset column by column.
 
     Shared numeric columns use a two-sample Kolmogorov-Smirnov test. Shared
     text, categorical and boolean columns use a chi-square test on the category
-    counts, with rare categories grouped together. A column is flagged as
-    drifted when the p-value falls below ``alpha``. The ``test`` field of each
-    column names the test that was used.
+    counts, with rare categories grouped together. Missing-value rates are
+    compared separately with a two-proportion chi-square test, so a column
+    that becomes mostly missing is flagged even when its remaining values are
+    unchanged. A column is flagged as drifted when either p-value falls below
+    ``alpha``. The ``test`` field of each column names the value test that was
+    used, or ``missingness`` when no value test could run.
     """
 
     def __init__(
@@ -90,13 +120,25 @@ class DriftDetector:
             ref = self.reference[col]
             cur = self.current[col]
             kinds = {_column_kind(ref), _column_kind(cur)}
-            ref = ref.dropna()
-            cur = cur.dropna()
-            if None in kinds:
-                skipped[col] = "unsupported column type"
-                continue
             if len(ref) == 0 or len(cur) == 0:
                 skipped[col] = "no non-missing values"
+                continue
+            missingness = _missingness(ref, cur, self.alpha)
+            ref = ref.dropna()
+            cur = cur.dropna()
+            if len(ref) == 0 or len(cur) == 0:
+                columns[col] = {
+                    "test": "missingness",
+                    "chi2_statistic": missingness["chi2_statistic"],
+                    "p_value": missingness["p_value"],
+                    "drift": missingness["drift"],
+                    "reference_count": int(len(ref)),
+                    "current_count": int(len(cur)),
+                    "missingness": missingness,
+                }
+                continue
+            if None in kinds:
+                skipped[col] = "unsupported column type"
                 continue
             if len(kinds) > 1:
                 skipped[col] = "column types do not match"
@@ -105,8 +147,21 @@ class DriftDetector:
             if kinds == {"categorical"}:
                 result = self._compare_categories(ref, cur)
                 if result is None:
-                    skipped[col] = "too few rows per category"
+                    if missingness["drift"]:
+                        columns[col] = {
+                            "test": "missingness",
+                            "chi2_statistic": missingness["chi2_statistic"],
+                            "p_value": missingness["p_value"],
+                            "drift": True,
+                            "reference_count": int(len(ref)),
+                            "current_count": int(len(cur)),
+                            "missingness": missingness,
+                        }
+                    else:
+                        skipped[col] = "too few rows per category"
                 else:
+                    result["missingness"] = missingness
+                    result["drift"] = bool(result["drift"] or missingness["drift"])
                     columns[col] = result
                 continue
 
@@ -126,11 +181,12 @@ class DriftDetector:
                 "test": "ks",
                 "ks_statistic": round(statistic, 6),
                 "p_value": round(p_value, 6),
-                "drift": bool(p_value < self.alpha),
+                "drift": bool(p_value < self.alpha or missingness["drift"]),
                 "reference_count": int(len(ref_values)),
                 "current_count": int(len(cur_values)),
                 "reference_mean": round(float(np.mean(ref_values)), 6),
                 "current_mean": round(float(np.mean(cur_values)), 6),
+                "missingness": missingness,
             }
 
         tested = len(columns)

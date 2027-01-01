@@ -340,6 +340,8 @@ def drift(
         drift_str = "[bold red]YES[/bold red]" if col_data["drift"] else "[green]no[/green]"
         if col_data["test"] == "ks":
             test_name, statistic = "KS", col_data["ks_statistic"]
+        elif col_data["test"] == "missingness":
+            test_name, statistic = "Missingness", col_data["chi2_statistic"]
         else:
             test_name, statistic = "Chi-square", col_data["chi2_statistic"]
         table.add_row(

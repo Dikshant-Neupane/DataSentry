@@ -69,6 +69,15 @@ def test_numeric_columns_keep_their_fields_and_name_the_test():
         "current_count": 4,
         "reference_mean": 2.5,
         "current_mean": 6.5,
+        "missingness": {
+            "reference_missing_count": 0,
+            "current_missing_count": 0,
+            "reference_missing_rate": 0.0,
+            "current_missing_rate": 0.0,
+            "chi2_statistic": 0.0,
+            "p_value": 1.0,
+            "drift": False,
+        },
     }
 
 
@@ -84,6 +93,15 @@ def test_shifted_categories_show_drift():
         "current_count": 100,
         "new_categories": [],
         "missing_categories": [],
+        "missingness": {
+            "reference_missing_count": 0,
+            "current_missing_count": 0,
+            "reference_missing_rate": 0.0,
+            "current_missing_rate": 0.0,
+            "chi2_statistic": 0.0,
+            "p_value": 1.0,
+            "drift": False,
+        },
     }
     assert result["summary"]["drift_detected"] is True
 
@@ -153,11 +171,20 @@ def test_constant_category_shows_no_drift():
     assert col["p_value"] == 1.0
 
 
-@pytest.mark.parametrize("empty", [[None] * 50, [np.nan] * 50, []])
+@pytest.mark.parametrize("empty", [[None] * 50, [np.nan] * 50])
 @pytest.mark.parametrize("empty_side", ["reference", "current"])
-def test_empty_category_column_is_skipped(empty, empty_side):
+def test_all_missing_category_column_shows_missingness_drift(empty, empty_side):
     filled = ["a"] * 50
     pair = (empty, filled) if empty_side == "reference" else (filled, empty)
+    col = detect_one(*pair)["columns"]["col"]
+    assert col["test"] == "missingness"
+    assert col["drift"] is True
+
+
+@pytest.mark.parametrize("empty_side", ["reference", "current"])
+def test_zero_row_column_is_skipped(empty_side):
+    filled = ["a"] * 50
+    pair = ([], filled) if empty_side == "reference" else (filled, [])
     result = detect_one(*pair)
     assert result["skipped_columns"]["col"] == "no non-missing values"
 
@@ -165,7 +192,10 @@ def test_empty_category_column_is_skipped(empty, empty_side):
 def test_missing_values_are_not_a_category():
     col = detect_one(["a", "b"] * 50, ["a", "b"] * 50 + [None] * 100)
     col = col["columns"]["col"]
-    assert col["drift"] is False
+    # Missing values are not a category, but the missingness jump is drift.
+    assert col["new_categories"] == []
+    assert col["missingness"]["drift"] is True
+    assert col["drift"] is True
     assert col["current_count"] == 100
 
 
@@ -181,8 +211,9 @@ def test_boolean_columns_use_chi_square(dtype):
 def test_boolean_column_with_gaps_matches_plain_boolean():
     col = detect_one([True, False] * 50, [True, False, None] * 50)
     col = col["columns"]["col"]
-    assert col["drift"] is False
     assert col["new_categories"] == []
+    assert col["missingness"]["drift"] is True
+    assert col["drift"] is True
 
 
 def test_unused_category_levels_are_ignored():
@@ -268,3 +299,54 @@ def test_cli_fail_on_drift_returns_zero_without_drift(tmp_path):
     )
 
     assert res.exit_code == 0, res.output
+
+
+def test_increased_missingness_shows_drift_when_values_are_stable():
+    ref = [1.0, 2.0] * 50
+    cur = [1.0, 2.0] * 25 + [np.nan] * 50
+    col = detect_one(ref, cur)["columns"]["col"]
+    assert col["drift"] is True
+    assert col["missingness"] == {
+        "reference_missing_count": 0,
+        "current_missing_count": 50,
+        "reference_missing_rate": 0.0,
+        "current_missing_rate": 0.5,
+        "chi2_statistic": 66.666667,
+        "p_value": 0.0,
+        "drift": True,
+    }
+
+
+def test_stable_missingness_shows_no_drift():
+    values = [1.0, 2.0] * 40 + [np.nan] * 20
+    col = detect_one(values, values)["columns"]["col"]
+    assert col["drift"] is False
+    assert col["missingness"]["reference_missing_rate"] == 0.2
+    assert col["missingness"]["current_missing_rate"] == 0.2
+    assert col["missingness"]["drift"] is False
+
+
+def test_all_missing_current_column_shows_missingness_drift():
+    result = detect_one([1.0] * 50, [np.nan] * 50)
+    col = result["columns"]["col"]
+    assert col["test"] == "missingness"
+    assert col["drift"] is True
+    assert col["missingness"]["current_missing_rate"] == 1.0
+    assert result["summary"]["drift_detected"] is True
+
+
+def test_all_missing_on_both_sides_shows_no_drift():
+    col = detect_one([np.nan] * 50, [np.nan] * 50)["columns"]["col"]
+    assert col["test"] == "missingness"
+    assert col["drift"] is False
+    assert col["missingness"]["p_value"] == 1.0
+
+
+def test_cli_drift_shows_missingness(tmp_path):
+    ref = tmp_path / "ref.csv"
+    cur = tmp_path / "cur.csv"
+    pd.DataFrame({"x": [1.0, 2.0] * 50}).to_csv(ref, index=False)
+    pd.DataFrame({"x": [1.0, 2.0] * 25 + [np.nan] * 50}).to_csv(cur, index=False)
+    res = CliRunner().invoke(app, ["drift", str(ref), str(cur)])
+    assert res.exit_code == 0, res.output
+    assert "YES" in res.output
