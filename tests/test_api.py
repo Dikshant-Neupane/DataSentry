@@ -141,6 +141,57 @@ def test_api_anomalies_upload_lof():
     data = response.json()
     assert data["algorithm"] == "LOF"
     assert data["total_anomalies"] >= 1
+
+
+@pytest.fixture
+def drift_files():
+    return {
+        "reference_file": ("reference.csv", b"price\n1\n2\n3\n4\n", "text/csv"),
+        "current_file": ("current.csv", b"price\n5\n6\n7\n8\n", "text/csv"),
+    }
+
+
+@pytest.mark.parametrize(
+    "form, alpha, drifted",
+    [({}, 0.05, True), ({"alpha": "0.01"}, 0.01, False)],
+)
+def test_api_drift_upload(drift_files, form, alpha, drifted):
+    # The two-sample KS p-value for these samples is about 0.029.
+    response = client.post("/api/drift", files=drift_files, data=form)
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["alpha"] == alpha
+    assert result["columns"]["price"]["reference_mean"] == 2.5
+    assert result["columns"]["price"]["current_mean"] == 6.5
+    assert result["summary"]["drift_detected"] is drifted
+
+
+@pytest.mark.parametrize("alpha", ["0", "1", "nan"])
+def test_api_drift_rejects_invalid_alpha(drift_files, alpha):
+    response = client.post("/api/drift", files=drift_files, data={"alpha": alpha})
+
+    assert response.status_code == 422
+    assert "alpha" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("field", ["reference_file", "current_file"])
+def test_api_drift_rejects_empty_csv(drift_files, field):
+    drift_files[field] = ("empty.csv", b"", "text/csv")
+    response = client.post("/api/drift", files=drift_files)
+
+    assert response.status_code == 400
+    assert "Failed to parse CSV" in response.json()["detail"]
+
+
+def test_api_drift_rejects_nonfinite_result(drift_files):
+    drift_files["current_file"] = ("current.csv", b"price\n5\ninf\n", "text/csv")
+    response = client.post("/api/drift", files=drift_files)
+
+    assert response.status_code == 422
+    assert "finite" in response.json()["detail"]
+
+
 def test_html_report_escapes_column_names():
     from fastapi.testclient import TestClient
     from backend.main import app
