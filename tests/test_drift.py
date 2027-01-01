@@ -67,3 +67,37 @@ def test_cli_drift_json(tmp_path):
     assert res.exit_code == 0, res.output
     data = json.loads(out.read_text())
     assert data["columns"]["x"]["drift"] is True
+
+def test_cli_fail_on_drift_returns_nonzero(tmp_path):
+    rng = np.random.default_rng(42)
+    ref = tmp_path / "ref.csv"
+    cur = tmp_path / "cur.csv"
+
+    pd.DataFrame({"x": rng.normal(0, 1, 200)}).to_csv(ref, index=False)
+    pd.DataFrame({"x": rng.normal(50, 1, 200)}).to_csv(cur, index=False)
+
+    runner = CliRunner()
+    res = runner.invoke(
+        app,
+        ["drift", str(ref), str(cur), "--fail-on-drift"],
+    )
+
+    assert res.exit_code == 1, res.output
+
+
+def test_cli_fail_on_drift_returns_zero_without_drift(tmp_path):
+    rng = np.random.default_rng(42)
+    ref = tmp_path / "ref.csv"
+    cur = tmp_path / "cur.csv"
+
+    df = pd.DataFrame({"x": rng.normal(30, 5, 200)})
+    df.to_csv(ref, index=False)
+    df.to_csv(cur, index=False)
+
+    runner = CliRunner()
+    res = runner.invoke(
+        app,
+        ["drift", str(ref), str(cur), "--fail-on-drift"],
+    )
+
+    assert res.exit_code == 0, res.output
