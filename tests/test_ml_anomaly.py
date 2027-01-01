@@ -1,4 +1,7 @@
 
+import json
+import math
+
 import pytest
 import pandas as pd
 
@@ -233,3 +236,37 @@ def test_statistical_detectors_handle_nullable_integers():
         ).detect_anomalies()
         assert res["algorithm"] == expected_name
         assert [a["row_index"] for a in res["anomalies"]] == [7]
+
+
+@pytest.mark.parametrize("bad_value", [float("inf"), float("-inf")])
+@pytest.mark.parametrize(
+    "algorithm", ["isolation_forest", "lof", "zscore", "modified_zscore"]
+)
+def test_infinite_values_do_not_hide_outliers(algorithm, bad_value):
+    values = [30.0 + i % 3 for i in range(20)] + [500.0, bad_value]
+    df = pd.DataFrame({"value": values})
+
+    result = MLAnomalyDetector(df, algorithm=algorithm).detect_anomalies()
+
+    assert result["anomalies"]
+    top = result["anomalies"][0]
+    assert top["row_index"] == 20
+    assert top["anomaly_score"] == 1.0
+    for anomaly in result["anomalies"]:
+        assert math.isfinite(anomaly["anomaly_score"])
+        assert math.isfinite(anomaly["feature_z_score"])
+
+
+def test_infinite_value_is_returned_as_null():
+    # Row 20 is an outlier in "amount" and also holds inf in "ratio"
+    df = pd.DataFrame({
+        "amount": [10.0, 11.0] * 10 + [500.0],
+        "ratio": [1.0, 2.0] * 10 + [float("inf")],
+    })
+
+    result = MLAnomalyDetector(df, algorithm="zscore").detect_anomalies()
+
+    assert [a["row_index"] for a in result["anomalies"]] == [20]
+    assert result["anomalies"][0]["data"] == {"amount": 500.0, "ratio": None}
+    # The API sends this result as JSON, which cannot hold inf or NaN
+    json.dumps(result, allow_nan=False)
