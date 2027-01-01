@@ -150,7 +150,7 @@ def detect_drift(
     current_file: UploadFile,
     alpha: float = Form(0.05),
 ):
-    """Compare shared numeric columns in two CSV files for distribution drift."""
+    """Compare shared numeric and categorical columns in two CSV files for distribution drift."""
     reference = parse_csv_upload(reference_file.file.read())
     current = parse_csv_upload(current_file.file.read())
 
