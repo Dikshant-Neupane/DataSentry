@@ -275,11 +275,11 @@ def detect_anomalies(
 def drift(
     reference_file: str = typer.Argument(..., help="Path to the reference CSV or Parquet file"),
     current_file: str = typer.Argument(..., help="Path to the current CSV or Parquet file"),
-    alpha: float = typer.Option(0.05, "--alpha", "-a", help="Significance level for the KS test"),
+    alpha: float = typer.Option(0.05, "--alpha", "-a", help="Significance level for the drift tests"),
     output_json: Optional[str] = typer.Option(None, "--json", help="Save drift output to JSON"),
 ):
     """
-    📉 Detect data drift between a reference and a current dataset (KS test).
+    📉 Detect data drift between a reference and a current dataset (KS and chi-square tests).
     """
     for filepath in (reference_file, current_file):
         if not Path(filepath).exists():
@@ -307,17 +307,23 @@ def drift(
         )
     )
 
-    table = Table(title="Column Drift (Kolmogorov-Smirnov)", show_header=True, header_style="bold magenta")
+    table = Table(title="Column Drift", show_header=True, header_style="bold magenta")
     table.add_column("Column", style="dim")
-    table.add_column("KS Statistic", justify="right")
+    table.add_column("Test")
+    table.add_column("Statistic", justify="right")
     table.add_column("P Value", justify="right")
     table.add_column("Drift", justify="center")
 
     for col_name, col_data in result["columns"].items():
         drift_str = "[bold red]YES[/bold red]" if col_data["drift"] else "[green]no[/green]"
+        if col_data["test"] == "ks":
+            test_name, statistic = "KS", col_data["ks_statistic"]
+        else:
+            test_name, statistic = "Chi-square", col_data["chi2_statistic"]
         table.add_row(
             col_name,
-            f"{col_data['ks_statistic']:.4f}",
+            test_name,
+            f"{statistic:.4f}",
             f"{col_data['p_value']:.4g}",
             drift_str,
         )

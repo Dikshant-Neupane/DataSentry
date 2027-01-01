@@ -1,18 +1,65 @@
-"""Data drift detection with the two-sample Kolmogorov-Smirnov test."""
+"""Data drift detection for numeric and categorical columns."""
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
-from scipy.stats import ks_2samp
+from scipy.stats import chi2_contingency, ks_2samp
+
+# A chi-square p-value is unreliable when expected counts fall below this.
+MIN_EXPECTED_COUNT = 5
+
+
+def _column_kind(series: pd.Series) -> Optional[str]:
+    dtype = series.dtype
+    # Booleans count as numeric in pandas, so they have to be checked first.
+    if pd.api.types.is_bool_dtype(dtype) or isinstance(dtype, pd.CategoricalDtype):
+        return "categorical"
+    if pd.api.types.is_numeric_dtype(dtype):
+        return "numeric"
+    if pd.api.types.is_object_dtype(dtype) or pd.api.types.is_string_dtype(dtype):
+        return "categorical"
+    return None
+
+
+def _category_counts(ref: pd.Series, cur: pd.Series) -> pd.DataFrame:
+    """Count each category in both samples, with 0 where it does not occur."""
+    counts = pd.DataFrame(
+        {
+            "reference": ref.astype(str).value_counts(),
+            "current": cur.astype(str).value_counts(),
+        }
+    )
+    return counts.fillna(0).astype(int).sort_index()
+
+
+def _group_rare_categories(counts: pd.DataFrame) -> pd.DataFrame:
+    """Merge rare categories until every expected count is large enough.
+
+    Returns an empty frame when no category is common enough to test.
+    """
+    smaller_share = counts.sum().min() / counts.to_numpy().sum()
+    rare = counts.sum(axis=1) * smaller_share < MIN_EXPECTED_COUNT
+    groups = counts[~rare].reset_index(drop=True)
+    if groups.empty or not rare.any():
+        return groups
+
+    rest = counts[rare].sum()
+    if rest.sum() * smaller_share >= MIN_EXPECTED_COUNT:
+        groups.loc[len(groups)] = rest
+    else:
+        groups.loc[groups.sum(axis=1).idxmin()] += rest
+    return groups
 
 
 class DriftDetector:
     """Compare a reference dataset against a current dataset column by column.
 
-    For each shared numeric column a two-sample Kolmogorov-Smirnov test
-    checks whether both samples come from the same distribution. A column
-    is flagged as drifted when the p-value falls below ``alpha``.
+    Shared numeric columns use a two-sample Kolmogorov-Smirnov test. Shared
+    text, categorical and boolean columns use a chi-square test on the category
+    counts, with rare categories grouped together. A column is flagged as
+    drifted when the p-value falls below ``alpha``. The ``test`` field of each
+    column names the test that was used.
     """
 
     def __init__(
@@ -42,19 +89,29 @@ class DriftDetector:
         for col in shared:
             ref = self.reference[col]
             cur = self.current[col]
-            if not (
-                pd.api.types.is_numeric_dtype(ref)
-                and pd.api.types.is_numeric_dtype(cur)
-            ):
-                skipped[col] = "non-numeric column"
+            kinds = {_column_kind(ref), _column_kind(cur)}
+            ref = ref.dropna()
+            cur = cur.dropna()
+            if None in kinds:
+                skipped[col] = "unsupported column type"
                 continue
-
-            ref_values = ref.dropna().to_numpy(dtype=float)
-            cur_values = cur.dropna().to_numpy(dtype=float)
-            if len(ref_values) == 0 or len(cur_values) == 0:
+            if len(ref) == 0 or len(cur) == 0:
                 skipped[col] = "no non-missing values"
                 continue
+            if len(kinds) > 1:
+                skipped[col] = "column types do not match"
+                continue
 
+            if kinds == {"categorical"}:
+                result = self._compare_categories(ref, cur)
+                if result is None:
+                    skipped[col] = "too few rows per category"
+                else:
+                    columns[col] = result
+                continue
+
+            ref_values = ref.to_numpy(dtype=float)
+            cur_values = cur.to_numpy(dtype=float)
             if np.all(ref_values == ref_values[0]) and np.all(
                 cur_values == cur_values[0]
             ):
@@ -66,6 +123,7 @@ class DriftDetector:
                 p_value = float(result.pvalue)
 
             columns[col] = {
+                "test": "ks",
                 "ks_statistic": round(statistic, 6),
                 "p_value": round(p_value, 6),
                 "drift": bool(p_value < self.alpha),
@@ -87,4 +145,30 @@ class DriftDetector:
                 "drift_share": round(drifted / tested, 6) if tested else 0.0,
                 "drift_detected": drifted > 0,
             },
+        }
+
+    def _compare_categories(
+        self, ref: pd.Series, cur: pd.Series
+    ) -> Optional[Dict[str, Any]]:
+        counts = _category_counts(ref, cur)
+        if len(counts) == 1:
+            statistic, p_value = 0.0, 1.0
+        else:
+            groups = _group_rare_categories(counts)
+            if groups.empty:
+                return None
+            # With a single group left, this gives a statistic of 0 and p = 1.
+            result = chi2_contingency(groups.to_numpy(), correction=False)
+            statistic = float(result.statistic)
+            p_value = float(result.pvalue)
+
+        return {
+            "test": "chi_square",
+            "chi2_statistic": round(statistic, 6),
+            "p_value": round(p_value, 6),
+            "drift": bool(p_value < self.alpha),
+            "reference_count": int(len(ref)),
+            "current_count": int(len(cur)),
+            "new_categories": counts.index[counts["reference"] == 0].tolist(),
+            "missing_categories": counts.index[counts["current"] == 0].tolist(),
         }

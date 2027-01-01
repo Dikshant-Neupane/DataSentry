@@ -167,6 +167,22 @@ def test_api_drift_upload(drift_files, form, alpha, drifted):
     assert result["summary"]["drift_detected"] is drifted
 
 
+def test_api_drift_tests_category_columns():
+    response = client.post(
+        "/api/drift",
+        files={
+            "reference_file": ("reference.csv", b"plan\n" + b"free\n" * 50, "text/csv"),
+            "current_file": ("current.csv", b"plan\n" + b"pro\n" * 50, "text/csv"),
+        },
+    )
+
+    assert response.status_code == 200
+    plan = response.json()["columns"]["plan"]
+    assert plan["test"] == "chi_square"
+    assert plan["drift"] is True
+    assert plan["new_categories"] == ["pro"]
+
+
 @pytest.mark.parametrize("alpha", ["0", "1", "nan"])
 def test_api_drift_rejects_invalid_alpha(drift_files, alpha):
     response = client.post("/api/drift", files=drift_files, data={"alpha": alpha})
